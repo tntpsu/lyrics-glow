@@ -4,7 +4,9 @@
 
 A standalone Even Realities G2 plugin that scrolls time-synced lyrics on the 576×288 greyscale display in lockstep with whatever song you tell it. Three-line karaoke window (prev / **▶ current** / next / next+1), manual play/pause via tap, swipe to nudge ±1 line if the sync drifts.
 
-## Status: v0.4.0 (SDK 0.0.16: tap-and-hold menu)
+## Status: v0.5.0 (personal now-playing widget)
+
+See [Dashboard setup and verification](docs/dashboard.md) and the [changelog](CHANGELOG.md).
 
 > **v0.4.0 (2026-11-03):** SDK 0.0.10 → **0.0.16**, simulator 0.9.5, CLI 0.2.0; install floor is now Even app 2.2.10. Tap-and-hold opens a five-item contextual menu: Restart song, Lyrics earlier 500ms, Lyrics later 500ms (both move the same offset the phone slider edits and persist it), Center on clock (clears the swipe bias without a ring), Re-sync to player (forces the next auto-detect poll to reload and re-anchor). The state marker now carries `offset=` so the simulator run can assert the offset items without a song. `tests/sdk-floor.test.ts` refuses a pin below 0.0.16. 54 unit + 8 e2e green. v0.3.0 (Spotify Web API auto-detect) shipped without a README status update.
 

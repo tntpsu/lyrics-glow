@@ -1,0 +1,39 @@
+{
+  "layout": "layout.json",
+  "config": {},
+  "interval": {
+    "seconds": 60
+  },
+  "data": {
+    "interval": 60,
+    "endpoint": "https://widget.invalid/status",
+    "request": {
+      "method": "GET",
+      "url": "https://widget.invalid/status"
+    },
+    "responseMap": {
+      "overview": "$.overview",
+      "details": "$.details",
+      "updated": "$.updated"
+    }
+  },
+  "defaultData": {
+    "config": {},
+    "response": {
+      "overview": "Waiting for a track",
+      "details": "No lyric snapshot yet",
+      "updated": "Not refreshed"
+    }
+  },
+  "bindings": {
+    "overview": {
+      "from": "data.overview"
+    },
+    "details": {
+      "from": "data.details"
+    },
+    "updated": {
+      "from": "data.updated"
+    }
+  }
+}
