@@ -1,0 +1,86 @@
+{
+  "card": {
+    "containerTotalNum": 4,
+    "textObject": [
+      {
+        "containerID": 1,
+        "containerName": "title",
+        "xPosition": 16,
+        "yPosition": 16,
+        "width": 320,
+        "height": 28,
+        "content": "LYRICS GLOW"
+      },
+      {
+        "containerID": 2,
+        "containerName": "overview",
+        "xPosition": 16,
+        "yPosition": 56,
+        "width": 320,
+        "height": 56,
+        "content": ""
+      },
+      {
+        "containerID": 3,
+        "containerName": "details",
+        "xPosition": 16,
+        "yPosition": 124,
+        "width": 320,
+        "height": 112,
+        "content": ""
+      },
+      {
+        "containerID": 4,
+        "containerName": "updated",
+        "xPosition": 16,
+        "yPosition": 248,
+        "width": 320,
+        "height": 28,
+        "content": ""
+      }
+    ],
+    "imageObject": []
+  },
+  "expanded": {
+    "containerTotalNum": 4,
+    "textObject": [
+      {
+        "containerID": 1,
+        "containerName": "title",
+        "xPosition": 16,
+        "yPosition": 16,
+        "width": 544,
+        "height": 28,
+        "content": "LYRICS GLOW"
+      },
+      {
+        "containerID": 2,
+        "containerName": "overview",
+        "xPosition": 16,
+        "yPosition": 56,
+        "width": 544,
+        "height": 56,
+        "content": ""
+      },
+      {
+        "containerID": 3,
+        "containerName": "details",
+        "xPosition": 16,
+        "yPosition": 124,
+        "width": 544,
+        "height": 112,
+        "content": ""
+      },
+      {
+        "containerID": 4,
+        "containerName": "updated",
+        "xPosition": 16,
+        "yPosition": 248,
+        "width": 544,
+        "height": 28,
+        "content": ""
+      }
+    ],
+    "imageObject": []
+  }
+}
