@@ -9,6 +9,8 @@ export interface LrclibTrack {
   trackName: string
   /** Artist name as LRCLIB has it. */
   artistName: string
+  /** Album name when LRCLIB reports one. */
+  albumName: string | null
   /** Track duration in seconds (LRCLIB's metadata, not always present). */
   duration: number | null
   /** Time-synced LRC string, or null if only plain lyrics exist. */
@@ -29,6 +31,14 @@ export interface LrclibQuery {
   /** Optional duration hint in seconds — disambiguates remixes / live versions. */
   duration?: number
 }
+
+export const SEARCH_MIN_CHARS = 2
+export const SEARCH_DEBOUNCE_MS = 320
+export const SEARCH_RESULT_CAP = 10
+
+export type LrclibSearchResult =
+  | { ok: true; hits: LrclibTrack[]; instrumentalOnly: boolean }
+  | { ok: false; status: 'network' | 'http' | 'aborted'; detail?: string }
 
 const DEFAULT_BASE = 'https://lrclib.net'
 const DEFAULT_TIMEOUT_MS = 8_000
@@ -97,19 +107,134 @@ function queryParams(query: LrclibQuery): URLSearchParams {
   return params
 }
 
-function normalizeTrack(json: Partial<LrclibTrack> & { name?: string }, query: LrclibQuery): LrclibTrack {
+function normalizeTrack(
+  json: Partial<LrclibTrack> & { name?: string; albumName?: string | null },
+  query: LrclibQuery,
+): LrclibTrack {
   return {
     id: json.id ?? 0,
     trackName: json.trackName ?? json.name ?? query.trackName.trim(),
     artistName: json.artistName ?? query.artistName.trim(),
+    albumName: typeof json.albumName === 'string' && json.albumName.trim() ? json.albumName.trim() : null,
     duration: typeof json.duration === 'number' ? json.duration : null,
     syncedLyrics: json.syncedLyrics ?? null,
     plainLyrics: json.plainLyrics ?? null,
   }
 }
 
-function hasLyrics(track: LrclibTrack): boolean {
-  return Boolean(track.syncedLyrics || track.plainLyrics)
+function hasLyrics(track: Pick<LrclibTrack, 'syncedLyrics' | 'plainLyrics'>): boolean {
+  return Boolean(track.syncedLyrics?.trim() || track.plainLyrics?.trim())
+}
+
+/** True when the typed query is long enough to hit LRCLIB. */
+export function canSearchQuery(query: string): boolean {
+  return query.trim().length >= SEARCH_MIN_CHARS
+}
+
+/** Build the free-text `/api/search?q=` URL used by the phone search box. */
+export function buildSearchQueryUrl(query: string): string {
+  const params = new URLSearchParams({ q: query.trim() })
+  return `${base}/api/search?${params.toString()}`
+}
+
+/** Format a track duration as `m:ss`. Unknown durations render as an em dash. */
+export function formatTrackDuration(seconds: number | null): string {
+  if (typeof seconds !== 'number' || !Number.isFinite(seconds) || seconds < 0) return '–:––'
+  const total = Math.round(seconds)
+  const mm = Math.floor(total / 60)
+  const ss = (total % 60).toString().padStart(2, '0')
+  return `${mm}:${ss}`
+}
+
+function searchDedupeKey(track: LrclibTrack): string {
+  const duration = track.duration == null ? '' : String(Math.round(track.duration))
+  return `${track.trackName.trim().toLowerCase()}|${track.artistName.trim().toLowerCase()}|${duration}`
+}
+
+/**
+ * Filter, dedupe, and sort raw `/api/search` hits for the phone result list.
+ * Drops records with neither synced nor plain lyrics, prefers a synced copy
+ * when the same track+artist+duration appears twice, puts synced rows first,
+ * and caps the list at SEARCH_RESULT_CAP.
+ */
+export function prepareSearchHits(raw: unknown[]): { hits: LrclibTrack[]; instrumentalOnly: boolean } {
+  const withLyrics: LrclibTrack[] = []
+  let sawRecord = false
+  for (const hit of raw) {
+    if (!hit || typeof hit !== 'object') continue
+    sawRecord = true
+    const track = normalizeTrack(hit as Partial<LrclibTrack> & { name?: string }, {
+      artistName: '',
+      trackName: '',
+    })
+    if (hasLyrics(track)) withLyrics.push(track)
+  }
+
+  const byKey = new Map<string, LrclibTrack>()
+  for (const track of withLyrics) {
+    const key = searchDedupeKey(track)
+    const prev = byKey.get(key)
+    if (!prev) {
+      byKey.set(key, track)
+      continue
+    }
+    if (!prev.syncedLyrics && track.syncedLyrics) byKey.set(key, track)
+  }
+
+  const hits = [...byKey.values()]
+  hits.sort((a, b) => {
+    const aSynced = a.syncedLyrics ? 0 : 1
+    const bSynced = b.syncedLyrics ? 0 : 1
+    return aSynced - bSynced
+  })
+
+  return {
+    hits: hits.slice(0, SEARCH_RESULT_CAP),
+    instrumentalOnly: sawRecord && withLyrics.length === 0,
+  }
+}
+
+/** Turn a search-result payload into a loadable track without another HTTP round-trip. */
+export function lyricsFromSearchHit(hit: unknown): LrclibResult {
+  if (!hit || typeof hit !== 'object') {
+    return { ok: false, status: 'not-found', detail: 'Search result is missing lyrics' }
+  }
+  const track = normalizeTrack(hit as Partial<LrclibTrack> & { name?: string }, {
+    artistName: '',
+    trackName: '',
+  })
+  if (!hasLyrics(track)) {
+    return { ok: false, status: 'not-found', detail: 'Search result is missing lyrics' }
+  }
+  return { ok: true, track }
+}
+
+export interface SearchController {
+  begin: () => { seq: number; signal: AbortSignal }
+  isCurrent: (seq: number) => boolean
+  abort: () => void
+}
+
+/** Sequence IDs + AbortController so a newer keystroke cancels the in-flight search. */
+export function createSearchController(): SearchController {
+  let seq = 0
+  let inflight: AbortController | null = null
+  return {
+    begin() {
+      inflight?.abort()
+      inflight = new AbortController()
+      seq += 1
+      return { seq, signal: inflight.signal }
+    },
+    isCurrent(n: number) {
+      return n === seq
+    },
+    abort() {
+      inflight?.abort()
+      inflight = null
+      seq += 1
+    },
+  }
 }
 
 /** Prefer a synced match; among those, prefer the closest duration when a hint is present. */
@@ -134,12 +259,17 @@ export function pickSearchHit(hits: unknown[], query: LrclibQuery): LrclibTrack 
   return pool[0] ?? null
 }
 
-async function requestJson(url: string): Promise<
+async function requestJson(url: string, callerSignal?: AbortSignal): Promise<
   | { ok: true; status: number; json: unknown; startedAt: number }
-  | { ok: false; result: LrclibResult; startedAt: number }
+  | { ok: false; result: LrclibResult; startedAt: number; aborted?: boolean }
 > {
   const ctrl = new AbortController()
   const timer = setTimeout(() => ctrl.abort(), timeoutMs)
+  const onCallerAbort = () => ctrl.abort()
+  if (callerSignal) {
+    if (callerSignal.aborted) ctrl.abort()
+    else callerSignal.addEventListener('abort', onCallerAbort, { once: true })
+  }
   const startedAt = Date.now()
   try {
     const resp = await fetch(url, {
@@ -158,11 +288,16 @@ async function requestJson(url: string): Promise<
     const json = await resp.json()
     return { ok: true, status: resp.status, json, startedAt }
   } catch (err) {
+    if (callerSignal?.aborted) {
+      logSink?.({ ts: startedAt, url, via: 'lrclib', status: null, ms: Date.now() - startedAt, ok: false, error: 'cancelled' })
+      return { ok: false, result: { ok: false, status: 'network', detail: 'cancelled' }, startedAt, aborted: true }
+    }
     const detail = isAbortError(err) ? LRCLIB_TIMEOUT_MESSAGE : LRCLIB_NETWORK_MESSAGE
     logSink?.({ ts: startedAt, url, via: 'lrclib', status: null, ms: Date.now() - startedAt, ok: false, error: detail })
     return { ok: false, result: { ok: false, status: 'network', detail }, startedAt }
   } finally {
     clearTimeout(timer)
+    callerSignal?.removeEventListener('abort', onCallerAbort)
   }
 }
 
@@ -203,4 +338,42 @@ export async function fetchLyrics(query: LrclibQuery): Promise<LrclibResult> {
   }
   logSink?.({ ts: searched.startedAt, url: searchUrl, via: 'lrclib', status: searched.status, ms: Date.now() - searched.startedAt, ok: true })
   return { ok: true, track: picked }
+}
+
+/**
+ * Free-text song search for the phone autocomplete box.
+ * Hits GET /api/search?q=… and returns filtered, synced-first rows.
+ */
+export async function searchSongs(query: string, signal?: AbortSignal): Promise<LrclibSearchResult> {
+  const q = query.trim()
+  if (!canSearchQuery(q)) {
+    return { ok: true, hits: [], instrumentalOnly: false }
+  }
+  const url = buildSearchQueryUrl(q)
+  const searched = await requestJson(url, signal)
+  if (!searched.ok) {
+    if (searched.aborted) return { ok: false, status: 'aborted' }
+    if (searched.result.ok === false && searched.result.status === 'not-found') {
+      return { ok: true, hits: [], instrumentalOnly: false }
+    }
+    if (searched.result.ok === false && searched.result.status === 'http') {
+      return { ok: false, status: 'http', detail: searched.result.detail }
+    }
+    return {
+      ok: false,
+      status: 'network',
+      detail: searched.result.ok === false ? searched.result.detail : LRCLIB_NETWORK_MESSAGE,
+    }
+  }
+  const raw = Array.isArray(searched.json) ? searched.json : []
+  const prepared = prepareSearchHits(raw)
+  logSink?.({
+    ts: searched.startedAt,
+    url,
+    via: 'lrclib',
+    status: searched.status,
+    ms: Date.now() - searched.startedAt,
+    ok: true,
+  })
+  return { ok: true, hits: prepared.hits, instrumentalOnly: prepared.instrumentalOnly }
 }

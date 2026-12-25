@@ -7,7 +7,7 @@
 //   - scripts/mock-backends.mjs for song-loaded / auto-detect scenarios
 //
 // `npm run test:e2e` starts those processes via scripts/run-e2e.mjs.
-// Pass --scenario=smoke|karaoke|plain|missing|error|search|rate|timeout|autodetect to run one slice.
+// Pass --scenario=smoke|karaoke|plain|missing|error|search|rate|timeout|song-search|song-search-empty|song-search-rate|song-search-timeout|autodetect to run one slice.
 
 const SIM_BASE = process.env.SIM_BASE || 'http://127.0.0.1:9898'
 const MOCK_BASE = process.env.MOCK_BASE || 'http://127.0.0.1:8791'
@@ -347,6 +347,71 @@ async function runTimeout() {
   check('timeout does not leave a loaded song', idle.message.includes('loaded=0'), idle.message)
 }
 
+async function runSongSearch() {
+  console.log('Scenario: one-tap song search / autocomplete')
+  await bootLatch()
+
+  const searching = await waitForLog('[lyricsglow:search] status=searching', { label: 'search started', timeoutMs: 10_000 }).catch(() => null)
+  check('typing a query starts LRCLIB search', searching !== null, searching?.message ?? 'no searching log')
+
+  const results = await waitForLog('[lyricsglow:search] status=ok', { label: 'search results', timeoutMs: 10_000 }).catch(() => null)
+  check('search results render', results !== null, results?.message ?? 'no search ok log')
+  check('synced results appear ahead of plain results', Boolean(results?.message?.includes('order=synced,synced,plain')), results?.message ?? '')
+  check('result rows include Synced and Plain badges', Boolean(results?.message?.includes('badges=Synced,Synced,Plain')), results?.message ?? '')
+  check('result rows include formatted duration', Boolean(results?.message?.includes('durations=0:08,0:08,0:08')), results?.message ?? '')
+
+  const statsAfterSearch = await mockStats()
+  check('search called /api/search?q=', (statsAfterSearch.lrclibSearchQs || []).some(q => String(q).includes('autocomplete fixture')), JSON.stringify(statsAfterSearch.lrclibSearchQs))
+
+  const pick = await waitForLog('[lyricsglow:search-pick]', { label: 'result tapped', timeoutMs: 10_000 }).catch(() => null)
+  check('tapping a synced result fills artist and title', Boolean(pick?.message?.includes('artist=Fixture') && pick?.message?.includes('title=Synced%20Song') && pick?.message?.includes('collapsed=1')), pick?.message ?? 'no pick log')
+
+  await waitForLog('[lyricsglow:load] status=ok', { label: 'search pick loaded lyrics', timeoutMs: 10_000 })
+  const loaded = await waitForState(m => m.includes('loaded=1') && m.includes('plain=0'), { label: 'search song on glasses' })
+  check('search pick loads synced lyrics onto the glasses', loaded.message.includes('track=Synced%20Song') || loaded.message.includes('track=Synced'), loaded.message)
+
+  const statsAfterPick = await mockStats()
+  check('search pick does not call /api/get', (statsAfterPick.lrclibGets || 0) === 0, `gets=${statsAfterPick.lrclibGets}`)
+
+  await input('click')
+  const playing = await waitForState(m => m.includes('playing=1') && m.includes('loaded=1'), { label: 'playing after search pick' })
+  check('karaoke starts after one-tap search load', playing.message.includes('playing=1'), playing.message)
+  const advanced = await waitForState(m => {
+    const s = parseState(m)
+    return s.playing === '1' && Number(s.line) >= 2
+  }, { label: 'line advanced after search pick', timeoutMs: 8_000 })
+  check('karaoke playback advances after search pick', Number(parseState(advanced.message).line) >= 2, advanced.message)
+}
+
+async function runSongSearchEmpty() {
+  console.log('Scenario: song search with no matches')
+  await bootLatch()
+  const empty = await waitForLog('[lyricsglow:search] status=empty', { label: 'empty search', timeoutMs: 10_000 }).catch(() => null)
+  check('empty search reports no songs found', Boolean(empty?.message?.includes('No songs found for "no such song xyz"')), empty?.message ?? 'no empty-search log')
+  const idle = await waitForState(m => m.includes('loaded=0'), { label: 'no song after empty search' })
+  check('empty search does not load a song', idle.message.includes('loaded=0'), idle.message)
+}
+
+async function runSongSearchRate() {
+  console.log('Scenario: song search HTTP 429')
+  await bootLatch()
+  const err = await waitForLog('[lyricsglow:search] status=http', { label: 'search 429', timeoutMs: 10_000 }).catch(() => null)
+  check('search UI surfaces LRCLIB 429', err !== null, err?.message ?? 'no search 429 log')
+  check('search 429 message is human-friendly', Boolean(err?.message?.includes('rate-limiting')), err?.message ?? '')
+  const idle = await waitForState(m => m.includes('loaded=0'), { label: 'no song after search 429' })
+  check('search 429 does not load a song', idle.message.includes('loaded=0'), idle.message)
+}
+
+async function runSongSearchTimeout() {
+  console.log('Scenario: song search timeout')
+  await bootLatch()
+  const err = await waitForLog('[lyricsglow:search] status=network', { label: 'search timeout', timeoutMs: 10_000 }).catch(() => null)
+  check('search UI surfaces LRCLIB timeout', err !== null, err?.message ?? 'no search timeout log')
+  check('search timeout message is human-friendly', Boolean(err?.message?.includes('timed out')), err?.message ?? '')
+  const idle = await waitForState(m => m.includes('loaded=0'), { label: 'no song after search timeout' })
+  check('search timeout does not load a song', idle.message.includes('loaded=0'), idle.message)
+}
+
 async function runAutodetect() {
   console.log('Scenario: Spotify auto-detect against mock Spotify + LRCLIB')
   await bootLatch()
@@ -433,6 +498,10 @@ async function main() {
   else if (SCENARIO === 'search') await runSearch()
   else if (SCENARIO === 'rate') await runRate()
   else if (SCENARIO === 'timeout') await runTimeout()
+  else if (SCENARIO === 'song-search') await runSongSearch()
+  else if (SCENARIO === 'song-search-empty') await runSongSearchEmpty()
+  else if (SCENARIO === 'song-search-rate') await runSongSearchRate()
+  else if (SCENARIO === 'song-search-timeout') await runSongSearchTimeout()
   else if (SCENARIO === 'autodetect') await runAutodetect()
   else throw new Error(`unknown scenario ${SCENARIO}`)
 

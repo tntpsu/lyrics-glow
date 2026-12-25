@@ -38,6 +38,7 @@ const state = {
   lrclibGets: 0,
   lrclibSearches: 0,
   lrclibByTrack: {},
+  lrclibSearchQs: [],
 }
 
 function currentPositionMs() {
@@ -94,6 +95,7 @@ function applyControl(body) {
     state.lrclibGets = 0
     state.lrclibSearches = 0
     state.lrclibByTrack = {}
+    state.lrclibSearchQs = []
   }
 }
 
@@ -147,6 +149,62 @@ function lyricsFor(artist, track) {
   }
 }
 
+function qSearchHits(q) {
+  const query = q.toLowerCase().trim()
+  if (!query || query === 'no such song xyz') return []
+  if (query === 'autocomplete fixture' || query.includes('autocomplete')) {
+    return [
+      {
+        id: 21,
+        trackName: 'Plain Song',
+        artistName: 'Fixture',
+        albumName: 'Plain Album',
+        duration: 8,
+        syncedLyrics: null,
+        plainLyrics: 'Plain line one\nPlain line two\nPlain line three',
+      },
+      {
+        id: 22,
+        trackName: 'Synced Song',
+        artistName: 'Fixture',
+        albumName: 'Fixture Album',
+        duration: 8,
+        syncedLyrics: SYNCED_LRC,
+        plainLyrics: 'plain fallback',
+      },
+      {
+        id: 23,
+        trackName: 'Synced Song',
+        artistName: 'Fixture',
+        albumName: 'Fixture Album',
+        duration: 8,
+        syncedLyrics: SYNCED_LRC,
+        plainLyrics: 'plain fallback',
+      },
+      {
+        id: 24,
+        trackName: 'Instrumental',
+        artistName: 'Fixture',
+        albumName: 'Fixture Album',
+        duration: 8,
+        instrumental: true,
+        syncedLyrics: null,
+        plainLyrics: null,
+      },
+      {
+        id: 25,
+        trackName: 'Next Song',
+        artistName: 'Fixture',
+        albumName: 'Fixture Album',
+        duration: 8,
+        syncedLyrics: NEXT_LRC,
+        plainLyrics: 'next fallback',
+      },
+    ]
+  }
+  return []
+}
+
 function searchHits(artist, track) {
   const name = track.toLowerCase()
   if (name === 'missing song' && !state.missingResolved) return []
@@ -188,6 +246,7 @@ const server = createServer(async (req, res) => {
       lrclibGets: state.lrclibGets,
       lrclibSearches: state.lrclibSearches,
       lrclibByTrack: state.lrclibByTrack,
+      lrclibSearchQs: state.lrclibSearchQs,
       playing: state.playing,
       track: state.track,
       artist: state.artist,
@@ -241,9 +300,24 @@ const server = createServer(async (req, res) => {
   }
 
   if (req.method === 'GET' && url.pathname === '/api/search') {
+    const q = url.searchParams.get('q') || ''
     const artist = url.searchParams.get('artist_name') || ''
     const track = url.searchParams.get('track_name') || ''
     state.lrclibSearches += 1
+    if (q) {
+      state.lrclibSearchQs.push(q)
+      const query = q.toLowerCase().trim()
+      if (query === 'rate query') {
+        json(res, 429, { error: 'rate limited' })
+        return
+      }
+      if (query === 'timeout query') {
+        hangUntilAbort(req, res)
+        return
+      }
+      json(res, 200, qSearchHits(q))
+      return
+    }
     bumpTrack(track, artist)
     if (track.toLowerCase() === 'rate song') {
       json(res, 429, { error: 'rate limited' })

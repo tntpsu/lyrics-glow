@@ -74,9 +74,18 @@ function e2eUrl(params) {
   return `${APP_BASE}/?${q.toString()}`
 }
 
+async function resetMockCounts() {
+  await fetch(`${MOCK_BASE}/control`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ resetCounts: true }),
+  })
+}
+
 async function runScenario(name, url) {
   console.log(`\n======== ${name} ========`)
   console.log(`  url: ${url}`)
+  await resetMockCounts()
   // Fresh simulator process so each scenario gets a clean page load.
   // The npm wrapper does not always reap the native binary, so pkill first.
   killSimulators()
@@ -123,6 +132,10 @@ async function main() {
     ['search', e2eUrl({ autoload: '1', artist: 'Fixture', track: 'Search Song' })],
     ['rate', e2eUrl({ autoload: '1', artist: 'Fixture', track: 'Rate Song' })],
     ['timeout', e2eUrl({ autoload: '1', artist: 'Fixture', track: 'Timeout Song', timeoutMs: '800' })],
+    ['song-search', e2eUrl({ search: 'autocomplete fixture', pickSynced: '1' })],
+    ['song-search-empty', e2eUrl({ search: 'no such song xyz', searchEnter: '1' })],
+    ['song-search-rate', e2eUrl({ search: 'rate query', searchEnter: '1' })],
+    ['song-search-timeout', e2eUrl({ search: 'timeout query', searchEnter: '1', timeoutMs: '800' })],
     ['autodetect', e2eUrl({
       autodetect: '1',
       spotify: `${MOCK_BASE}/v1`,

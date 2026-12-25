@@ -19,7 +19,18 @@ import {
   OFFSET_STEP_MS,
   stepOffset,
 } from './menu'
-import { fetchLyrics, setLrclibBase, setLrclibTimeoutMs } from './lrclib'
+import {
+  SEARCH_DEBOUNCE_MS,
+  canSearchQuery,
+  createSearchController,
+  fetchLyrics,
+  formatTrackDuration,
+  lyricsFromSearchHit,
+  searchSongs,
+  setLrclibBase,
+  setLrclibTimeoutMs,
+  type LrclibTrack,
+} from './lrclib'
 import {
   canEnableAutoDetect,
   createPollGuard,
@@ -144,6 +155,10 @@ let autoDetectStatus = '' // last status line for the phone-side UI
 let spotifyClientId = ''
 let spotifyTokens: SpotifyTokens | null = null
 
+const songSearch = createSearchController()
+let searchDebounceTimer: ReturnType<typeof setTimeout> | null = null
+let latestSearchHits: LrclibTrack[] = []
+
 /** Spotify requires the redirect URI to match a registered URI exactly.
  *  We use the page's own origin + path so a page-refresh after auth
  *  lands cleanly back on lyrics-glow itself. The user must paste this
@@ -156,9 +171,17 @@ const app = document.querySelector<HTMLDivElement>('#app')!
 app.innerHTML = `
   <main style="font-family: system-ui, sans-serif; max-width: 560px; margin: 2rem auto; padding: 0 1rem; color: #232323;">
     <h1 style="margin: 0 0 .25rem 0;">Lyrics Glow <span style="font-size: .55em; color: #7b7b7b; font-weight: 400;">v${__APP_VERSION__}</span></h1>
-    <p style="margin: 0 0 1rem 0; color: #555;">Karaoke through your glasses. Type a song, hit Load, then put on the glasses.</p>
+    <p style="margin: 0 0 1rem 0; color: #555;">Karaoke through your glasses. Search for a song, or type artist and title, then put on the glasses.</p>
 
     <section style="background: #f5f5f5; padding: 1rem 1.25rem; border-radius: 8px; margin-bottom: 1rem;">
+      <label for="song-search" style="display:block; font-size:.85rem; font-weight:600; margin-bottom:.25rem;">Search song</label>
+      <div style="position:relative;">
+        <input id="song-search" type="text" placeholder="Search song or artist..." autocomplete="off" enterkeyhint="search" style="width:100%; padding:.7rem 2.4rem .7rem .7rem; font-size:1.05rem; box-sizing:border-box; border:1px solid #ccc; border-radius:6px;" />
+        <button id="song-search-clear" type="button" aria-label="Clear search" style="display:none; position:absolute; right:.3rem; top:50%; transform:translateY(-50%); border:0; background:transparent; font-size:1.35rem; line-height:1; cursor:pointer; color:#666; padding:.3rem .5rem;">×</button>
+      </div>
+      <p id="search-status" style="display:none; font-size:.85rem; color:#555; margin:.5rem 0 0 0;"></p>
+      <div id="search-results" role="listbox" aria-label="Song search results" style="display:none; margin-top:.55rem;"></div>
+      <p style="font-size:.75rem; color:#777; margin:.7rem 0 .85rem 0;">Or enter artist and title exactly.</p>
       <label style="display:block; font-size:.85rem; font-weight:600; margin-bottom:.25rem;">Artist</label>
       <input id="artist" type="text" placeholder="e.g. Queen" style="width:100%; padding:.5rem; font-size:1rem; box-sizing:border-box;" />
       <label style="display:block; font-size:.85rem; font-weight:600; margin:.75rem 0 .25rem;">Title</label>
@@ -222,6 +245,10 @@ app.innerHTML = `
   </main>
 `
 
+const songSearchInput = app.querySelector<HTMLInputElement>('#song-search')!
+const songSearchClearBtn = app.querySelector<HTMLButtonElement>('#song-search-clear')!
+const searchStatusEl = app.querySelector<HTMLParagraphElement>('#search-status')!
+const searchResultsEl = app.querySelector<HTMLDivElement>('#search-results')!
 const artistInput = app.querySelector<HTMLInputElement>('#artist')!
 const trackInput = app.querySelector<HTMLInputElement>('#track')!
 const loadBtn = app.querySelector<HTMLButtonElement>('#load')!
@@ -455,6 +482,88 @@ function lookupFailureMessage(status: 'not-found' | 'network' | 'http', detail: 
 
 // --- load lyrics ---
 
+function setSearchStatus(message: string, tone: 'muted' | 'error' = 'muted'): void {
+  if (!message) {
+    searchStatusEl.style.display = 'none'
+    searchStatusEl.textContent = ''
+    return
+  }
+  searchStatusEl.style.display = 'block'
+  searchStatusEl.style.color = tone === 'error' ? '#c00' : '#555'
+  searchStatusEl.textContent = message
+}
+
+function collapseSearchResults(): void {
+  latestSearchHits = []
+  searchResultsEl.innerHTML = ''
+  searchResultsEl.style.display = 'none'
+}
+
+function syncSearchClearButton(): void {
+  songSearchClearBtn.style.display = songSearchInput.value ? 'inline-block' : 'none'
+}
+
+function logSearchSnapshot(payload: string): void {
+  // eslint-disable-next-line no-console
+  console.log(`[lyricsglow:search] ${payload}`)
+}
+
+function renderSearchHits(hits: LrclibTrack[]): void {
+  latestSearchHits = hits
+  if (hits.length === 0) {
+    searchResultsEl.innerHTML = ''
+    searchResultsEl.style.display = 'none'
+    return
+  }
+  searchResultsEl.style.display = 'block'
+  searchResultsEl.innerHTML = hits.map((hit, index) => {
+    const synced = Boolean(hit.syncedLyrics)
+    const badge = synced ? 'Synced' : 'Plain'
+    const badgeColor = synced ? '#1a8d3a' : '#8a6d1b'
+    const album = hit.albumName ? ` · ${escapeHtml(hit.albumName)}` : ''
+    const duration = formatTrackDuration(hit.duration)
+    return `<button type="button" class="search-hit" data-index="${index}" data-synced="${synced ? 1 : 0}" data-duration="${escapeHtml(duration)}" data-badge="${badge}" role="option" style="display:block; width:100%; text-align:left; padding:.75rem .8rem; margin:0 0 .4rem 0; border:1px solid #ddd; border-radius:6px; background:#fff; cursor:pointer;">
+      <div style="display:flex; justify-content:space-between; gap:.6rem; align-items:flex-start;">
+        <div>
+          <div style="font-weight:600; font-size:1rem;">${escapeHtml(hit.trackName || '(untitled)')}</div>
+          <div style="font-size:.85rem; color:#555; margin-top:.15rem;">${escapeHtml(hit.artistName || '(unknown artist)')}${album}</div>
+        </div>
+        <div style="text-align:right; white-space:nowrap;">
+          <div style="font-size:.8rem; color:#555;">${escapeHtml(duration)}</div>
+          <div style="display:inline-block; margin-top:.25rem; padding:.1rem .4rem; border-radius:999px; font-size:.7rem; font-weight:700; color:#fff; background:${badgeColor};">${badge}</div>
+        </div>
+      </div>
+    </button>`
+  }).join('')
+}
+
+async function applyLoadedTrack(track: LrclibTrack, source: 'manual' | 'search'): Promise<void> {
+  await setLastSong(track.artistName, track.trackName)
+  const lrcLines = track.syncedLyrics ? parseLrc(track.syncedLyrics) : []
+  song = {
+    artist: track.artistName,
+    track: track.trackName,
+    lines: lrcLines,
+    plainLyrics: track.plainLyrics,
+    durationMs: durationMsFromTrack(track.duration),
+  }
+  pausedAtMs = 0
+  startedAtMs = Date.now()
+  manualLineBias = 0
+  isPlaying = false
+  playBtn.textContent = '▶ Play'
+  playBtn.disabled = false
+  resetBtn.disabled = false
+  if (lrcLines.length === 0) {
+    status.textContent = `Loaded plain lyrics only — ${song.plainLyrics?.split('\n').length ?? 0} lines (no time-sync).`
+  } else {
+    status.textContent = `Loaded ${lrcLines.length} time-synced lines. Tap glasses (or Play) to start.`
+  }
+  // eslint-disable-next-line no-console
+  console.log(`[lyricsglow:load] status=ok lines=${lrcLines.length} plain=${lrcLines.length === 0 ? 1 : 0} source=${source}`)
+  await paint()
+}
+
 async function loadFromInputs(): Promise<void> {
   const artist = artistInput.value.trim()
   const track = trackInput.value.trim()
@@ -473,35 +582,123 @@ async function loadFromInputs(): Promise<void> {
     console.log(`[lyricsglow:load] status=${r.status} detail=${r.detail ?? ''}`)
     return
   }
-  await setLastSong(artist, track)
-  const lrcLines = result.track.syncedLyrics ? parseLrc(result.track.syncedLyrics) : []
-  song = {
-    artist: result.track.artistName,
-    track: result.track.trackName,
-    lines: lrcLines,
-    plainLyrics: result.track.plainLyrics,
-    durationMs: durationMsFromTrack(result.track.duration),
+  await applyLoadedTrack(result.track, 'manual')
+}
+
+async function loadFromSearchHit(hit: LrclibTrack): Promise<void> {
+  const result = lyricsFromSearchHit(hit)
+  if (result.ok === false) {
+    status.textContent = result.detail || 'That search result has no lyrics.'
+    return
   }
-  pausedAtMs = 0
-  startedAtMs = Date.now()
-  manualLineBias = 0
-  isPlaying = false
-  playBtn.textContent = '▶ Play'
-  playBtn.disabled = false
-  resetBtn.disabled = false
-  if (lrcLines.length === 0) {
-    status.textContent = `Loaded plain lyrics only — ${song.plainLyrics?.split('\n').length ?? 0} lines (no time-sync).`
-  } else {
-    status.textContent = `Loaded ${lrcLines.length} time-synced lines. Tap glasses (or Play) to start.`
-  }
+  artistInput.value = result.track.artistName
+  trackInput.value = result.track.trackName
+  collapseSearchResults()
+  setSearchStatus('')
   // eslint-disable-next-line no-console
-  console.log(`[lyricsglow:load] status=ok lines=${lrcLines.length} plain=${lrcLines.length === 0 ? 1 : 0}`)
-  await paint()
+  console.log(`[lyricsglow:search-pick] artist=${encodeURIComponent(result.track.artistName)} title=${encodeURIComponent(result.track.trackName)} collapsed=1`)
+  await applyLoadedTrack(result.track, 'search')
+}
+
+async function runSongSearch(): Promise<void> {
+  const q = songSearchInput.value.trim()
+  if (!canSearchQuery(q)) {
+    songSearch.abort()
+    collapseSearchResults()
+    setSearchStatus('')
+    return
+  }
+  const { seq, signal } = songSearch.begin()
+  collapseSearchResults()
+  setSearchStatus('Searching…')
+  logSearchSnapshot(`status=searching q=${encodeURIComponent(q)}`)
+  const result = await searchSongs(q, signal)
+  if (!songSearch.isCurrent(seq)) return
+  if (result.ok === false) {
+    if (result.status === 'aborted') return
+    collapseSearchResults()
+    const detail = result.detail || 'LRCLIB search failed. Try again in a moment.'
+    setSearchStatus(detail, 'error')
+    logSearchSnapshot(`status=${result.status} q=${encodeURIComponent(q)} detail=${detail}`)
+    return
+  }
+  if (result.hits.length === 0) {
+    collapseSearchResults()
+    const message = result.instrumentalOnly
+      ? `No lyrics found for "${q}"`
+      : `No songs found for "${q}"`
+    setSearchStatus(message)
+    logSearchSnapshot(`status=empty q=${encodeURIComponent(q)} instrumental=${result.instrumentalOnly ? 1 : 0} detail=${message}`)
+    return
+  }
+  setSearchStatus('')
+  renderSearchHits(result.hits)
+  const order = result.hits.map(h => (h.syncedLyrics ? 'synced' : 'plain')).join(',')
+  const badges = result.hits.map(h => (h.syncedLyrics ? 'Synced' : 'Plain')).join(',')
+  const durations = result.hits.map(h => formatTrackDuration(h.duration)).join(',')
+  const tracks = result.hits.map(h => h.trackName).join('|')
+  logSearchSnapshot(`status=ok q=${encodeURIComponent(q)} count=${result.hits.length} order=${order} badges=${badges} durations=${durations} tracks=${tracks}`)
+}
+
+function scheduleSongSearch(): void {
+  if (searchDebounceTimer) clearTimeout(searchDebounceTimer)
+  searchDebounceTimer = setTimeout(() => {
+    searchDebounceTimer = null
+    void runSongSearch()
+  }, SEARCH_DEBOUNCE_MS)
+}
+
+function clearSongSearch(): void {
+  if (searchDebounceTimer) {
+    clearTimeout(searchDebounceTimer)
+    searchDebounceTimer = null
+  }
+  songSearch.abort()
+  songSearchInput.value = ''
+  syncSearchClearButton()
+  collapseSearchResults()
+  setSearchStatus('')
 }
 
 loadBtn.addEventListener('click', () => { void loadFromInputs() })
 playBtn.addEventListener('click', () => { setPlaying(!isPlaying) })
 resetBtn.addEventListener('click', resetPlayback)
+
+songSearchInput.addEventListener('input', () => {
+  syncSearchClearButton()
+  if (!canSearchQuery(songSearchInput.value)) {
+    if (searchDebounceTimer) {
+      clearTimeout(searchDebounceTimer)
+      searchDebounceTimer = null
+    }
+    songSearch.abort()
+    collapseSearchResults()
+    setSearchStatus('')
+    return
+  }
+  scheduleSongSearch()
+})
+songSearchInput.addEventListener('keydown', event => {
+  if (event.key !== 'Enter') return
+  event.preventDefault()
+  if (searchDebounceTimer) {
+    clearTimeout(searchDebounceTimer)
+    searchDebounceTimer = null
+  }
+  void runSongSearch()
+})
+songSearchClearBtn.addEventListener('click', () => {
+  clearSongSearch()
+  songSearchInput.focus()
+})
+searchResultsEl.addEventListener('click', event => {
+  const target = event.target as HTMLElement | null
+  const button = target?.closest<HTMLButtonElement>('button.search-hit')
+  if (!button) return
+  const index = Number(button.dataset.index)
+  const hit = latestSearchHits[index]
+  if (hit) void loadFromSearchHit(hit)
+})
 
 // Wire fetch-log debug panel buttons (DOM elements added in v0.2.1)
 const fetchLogClearBtn = document.getElementById('fetch-log-clear') as HTMLButtonElement | null
@@ -827,6 +1024,7 @@ async function bootstrap(): Promise<void> {
     status.textContent = 'Running outside the Even runtime — browser preview only.'
     await paint()
     await maybeE2eAutoload(e2e)
+    await maybeE2eSearch(e2e)
     return
   }
 
@@ -843,6 +1041,7 @@ async function bootstrap(): Promise<void> {
 
   await paint()
   await maybeE2eAutoload(e2e)
+  await maybeE2eSearch(e2e)
 }
 
 async function maybeE2eAutoload(e2e: URLSearchParams | null): Promise<void> {
@@ -850,6 +1049,28 @@ async function maybeE2eAutoload(e2e: URLSearchParams | null): Promise<void> {
   artistInput.value = e2e.get('artist') ?? ''
   trackInput.value = e2e.get('track') ?? ''
   await loadFromInputs()
+}
+
+async function maybeE2eSearch(e2e: URLSearchParams | null): Promise<void> {
+  if (!e2e || e2e.get('e2e') !== '1') return
+  const query = e2e.get('search')
+  if (!query) return
+  songSearchInput.value = query
+  syncSearchClearButton()
+  songSearchInput.dispatchEvent(new Event('input', { bubbles: true }))
+  if (e2e.get('searchEnter') === '1') {
+    songSearchInput.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
+  }
+  if (e2e.get('pickSynced') !== '1') return
+  const started = Date.now()
+  while (Date.now() - started < 8_000) {
+    const synced = searchResultsEl.querySelector<HTMLButtonElement>('button.search-hit[data-synced="1"]')
+    if (synced) {
+      synced.click()
+      return
+    }
+    await new Promise(resolve => setTimeout(resolve, 100))
+  }
 }
 
 void bootstrap().catch(err => {
