@@ -2,22 +2,46 @@
 // Pure browser-side — no client secret, no proxy server. Works inside the
 // Even Hub WebView once the user has completed the one-time OAuth dance.
 //
-// What this lets us do that phils-bridge cannot:
-//   - Detect playback on the user's iPhone (or any device they're logged
-//     into Spotify on), not just the Mac running phils-bridge
-//   - Ship a saleable product: each user creates their own Spotify dev
-//     app and pastes a Client ID; no server-side infrastructure.
+// Detects playback on any device the user is logged into Spotify on.
+// Each user creates their own Spotify dev app and pastes a Client ID;
+// no server-side infrastructure.
 //
 // Limitation: requires the user to (a) have a Spotify account, (b) create
-// a free Spotify dev app, (c) paste the Client ID. Apple Music isn't
-// covered. phils-bridge stays as the fallback for power users.
+// a free Spotify dev app, (c) paste the Client ID. Apple Music isn't covered.
 
 import type { NowPlayingTrack } from './now-playing'
 
 const AUTH_BASE = 'https://accounts.spotify.com/authorize'
 const TOKEN_BASE = 'https://accounts.spotify.com/api/token'
-const API_BASE = 'https://api.spotify.com/v1'
+const DEFAULT_API_BASE = 'https://api.spotify.com/v1'
 const SCOPE = 'user-read-currently-playing user-read-playback-state'
+export const SPOTIFY_FETCH_TIMEOUT_MS = 8_000
+
+let apiBase = DEFAULT_API_BASE
+
+/** Override the Spotify Web API origin. Used by the simulator e2e mock. */
+export function setSpotifyApiBase(url: string): void {
+  const trimmed = url.trim().replace(/\/$/, '')
+  apiBase = trimmed || DEFAULT_API_BASE
+}
+
+export function getSpotifyApiBase(): string {
+  return apiBase
+}
+
+async function fetchWithTimeout(
+  input: string,
+  init: RequestInit = {},
+  timeoutMs: number = SPOTIFY_FETCH_TIMEOUT_MS,
+): Promise<Response> {
+  const ctrl = new AbortController()
+  const timer = setTimeout(() => ctrl.abort(), timeoutMs)
+  try {
+    return await fetch(input, { ...init, signal: ctrl.signal })
+  } finally {
+    clearTimeout(timer)
+  }
+}
 
 export interface SpotifyTokens {
   accessToken: string
@@ -109,7 +133,7 @@ export async function exchangeCodeForTokens(
     client_id: clientId,
     code_verifier: verifier,
   })
-  const resp = await fetch(TOKEN_BASE, {
+  const resp = await fetchWithTimeout(TOKEN_BASE, {
     method: 'POST',
     headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
     body,
@@ -135,7 +159,7 @@ export async function refreshTokens(
     refresh_token: refreshToken,
     client_id: clientId,
   })
-  const resp = await fetch(TOKEN_BASE, {
+  const resp = await fetchWithTimeout(TOKEN_BASE, {
     method: 'POST',
     headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
     body,
@@ -162,6 +186,7 @@ interface CurrentlyPlayingResponse {
     name: string
     duration_ms: number
     artists: Array<{ name: string }>
+    album?: { name?: string }
   } | null
 }
 
@@ -174,7 +199,7 @@ export type SpotifyResult =
 export async function fetchCurrentlyPlaying(accessToken: string): Promise<SpotifyResult> {
   if (!accessToken) return { ok: false, status: 'unconfigured' }
   try {
-    const resp = await fetch(`${API_BASE}/me/player/currently-playing`, {
+    const resp = await fetchWithTimeout(`${apiBase}/me/player/currently-playing`, {
       headers: { Authorization: `Bearer ${accessToken}` },
     })
     if (resp.status === 204) return { ok: false, status: 'nothing-playing' }
@@ -191,6 +216,7 @@ export async function fetchCurrentlyPlaying(accessToken: string): Promise<Spotif
         playing: !!json.is_playing,
         track: json.item.name,
         artist: json.item.artists.map(a => a.name).join(', '),
+        album: json.item.album?.name,
         source: 'Spotify',
         positionMs: typeof json.progress_ms === 'number' ? json.progress_ms : null,
         durationMs: json.item.duration_ms,

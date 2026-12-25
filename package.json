@@ -14,7 +14,8 @@
     "deploy": "npm run build && npm run pack && echo '\\nlyrics-glow.ehpk ready: '$(pwd)'/lyrics-glow.ehpk\\nUpload with npx evenhub upload lyrics-glow.ehpk -m <changelog>'",
     "test": "vitest run",
     "test:watch": "vitest",
-    "test:e2e": "node scripts/regression.mjs",
+    "test:e2e": "node scripts/run-e2e.mjs",
+    "test:e2e:scenario": "node scripts/regression.mjs",
     "test:backends": "node scripts/test-backends.mjs"
   },
   "devDependencies": {

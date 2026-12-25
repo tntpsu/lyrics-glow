@@ -1,52 +1,40 @@
 # Security policy
 
-Even Realities G2 smart-glasses plugin (this repo) + a personal
-Cloudflare Worker the user deploys for the audio + LLM pipeline.
+Even Realities G2 smart-glasses plugin. Lyrics Glow looks up lyrics on LRCLIB and, optionally, reads the currently playing Spotify track after a PKCE sign-in.
 
 ## Reporting a vulnerability
 
-This is a personal-use project — no public bug-bounty program. If you
-spot a real security issue (auth bypass on the Worker, credential leak,
-arbitrary code execution from a crafted transcript, etc.), open a
-private GitHub security advisory on this repo OR email the maintainer
-directly. Do not file public issues for security findings.
+This is a personal-use project — no public bug-bounty program. If you spot a real security issue (token leak, unexpected network destination, arbitrary code execution from crafted lyrics, etc.), open a private GitHub security advisory on this repo OR email the maintainer directly. Do not file public issues for security findings.
 
 ## Threat model
 
 What this app does NOT trust:
-- The transcribed audio content — treated as user-controlled input;
-  never `eval`'d, never used as a key into anything privileged.
-- Worker URL + bearer token entered in phone settings — stored in
-  `localStorage` / Even Hub bridge storage; never logged.
-- LLM responses — rendered as plain text, never executed.
+- LRCLIB responses — parsed as LRC/plain text and rendered as text, never executed.
+- Spotify currently-playing payloads — treated as untrusted metadata (artist, title, album, position).
+- Artist / title / Client ID entered in phone settings — stored in Even Hub native storage; never logged as secrets.
 
 What this app DOES trust:
-- The deployed personal Cloudflare Worker authenticated via the bearer
-  token. The Worker is the user's own (template at `worker-template/`);
-  if compromised, that's a user-side problem.
-- The Even Realities companion app + WKWebView host. We assume the
-  host's WebView sandbox is intact.
+- LRCLIB (`https://lrclib.net`) as the lyrics source. Lookups are unauthenticated GETs.
+- Spotify (`https://accounts.spotify.com`, `https://api.spotify.com`) for optional auto-detect. Auth is Authorization Code + PKCE in the browser; there is no client secret.
+- The Even Realities companion app + WKWebView host. We assume the host's WebView sandbox is intact.
+
+## Security model
+
+- **Manual mode** needs no account. The phone page sends artist + title to LRCLIB.
+- **Spotify auto-detect** is optional. The user creates their own Spotify developer app, pastes the Client ID, and completes PKCE. Access and refresh tokens are stored in Even Hub native storage (browser `localStorage` only in the desktop preview).
+- Network access is limited by `app.json` to `https://lrclib.net`, `https://accounts.spotify.com`, and `https://api.spotify.com`.
+- There is no first-party backend, no bearer-token proxy, and no audio pipeline.
 
 ## Known limitations
 
-- **Bearer token is in `localStorage` (or bridge storage).** WKWebView's
-  storage is sandboxed per-app; a compromised WebView could leak it.
-  Mitigation: rotate the Worker's `SHARED_SECRET` periodically.
-- **The Worker accepts any request with the right bearer.** No per-user
-  rate limit. A leaked token = unlimited use of your Deepgram/LLM quota.
-  Mitigation: rotate immediately if leaked.
-- **No request signing.** Requests are bearer-only, not HMAC-signed.
-  In-flight tampering is possible but only by an attacker with TLS
-  intercept (highly unlikely on a phone WebView).
-- **The `/transcribe` 405 response includes received-method + headers +
-  cf-ray + cf-country** for diagnostic purposes. This is intentional
-  (debugging convenience) but technically info-discloses the Worker's
-  Cloudflare deployment region. Acceptable for personal-use.
+- **Spotify tokens live in app storage.** WKWebView storage is sandboxed per-app; a compromised WebView could leak them. Mitigation: disconnect Spotify in the phone UI, which clears the stored tokens.
+- **PKCE Client IDs are public by design.** Anyone with the Client ID can start an OAuth dance, but they still need the user's Spotify approval and the registered redirect URI.
+- **No request signing** beyond HTTPS. In-flight tampering would require TLS intercept.
+- **LRCLIB is a third-party community API.** Rate limits (HTTP 429) and outages surface as lookup errors; the app does not retry in a tight loop.
 
 ## Out of scope
 
 - Side-channel attacks on the BLE link to the glasses
 - Physical attacks on the glasses themselves
 - Compromise of the Even Realities companion app
-- Compromise of Cloudflare Workers / Deepgram / Anthropic / OpenAI
-  infrastructure
+- Compromise of LRCLIB or Spotify infrastructure

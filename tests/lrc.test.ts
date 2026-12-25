@@ -2,7 +2,7 @@
 // No DOM, no network — these run fast in vitest's default node env.
 
 import { describe, expect, it } from 'vitest'
-import { parseLrc, pickLineIndex, lineWindow } from '../src/lrc'
+import { parseLrc, pickLineIndex, lineWindow, lyricClockMs, trackEndMs, clampTrackMs } from '../src/lrc'
 
 describe('parseLrc', () => {
   it('returns [] for empty/null input', () => {
@@ -66,6 +66,47 @@ describe('parseLrc', () => {
 [00:01.00]Hey`
     const lines = parseLrc(raw)
     expect(lines).toEqual([{ timeMs: 1_000, text: 'Hey' }])
+  })
+})
+
+describe('lyricClockMs', () => {
+  const lines = [
+    { timeMs: 1_000, text: 'a' },
+    { timeMs: 2_000, text: 'b' },
+    { timeMs: 3_000, text: 'c' },
+  ]
+
+  it('negative offset looks ahead so lyrics appear earlier', () => {
+    // At 1000ms the current line is "a". A -1000ms offset (Lyrics earlier)
+    // must surface "b", which is the line that would otherwise appear later.
+    expect(lyricClockMs(1_000, -1_000)).toBe(2_000)
+    expect(pickLineIndex(lines, lyricClockMs(1_000, -1_000))).toBe(1)
+  })
+
+  it('positive offset looks back so lyrics appear later', () => {
+    expect(lyricClockMs(2_000, 1_000)).toBe(1_000)
+    expect(pickLineIndex(lines, lyricClockMs(2_000, 1_000))).toBe(0)
+  })
+
+  it('zero offset leaves the playback clock unchanged', () => {
+    expect(lyricClockMs(1_500, 0)).toBe(1_500)
+  })
+})
+
+describe('trackEndMs / clampTrackMs', () => {
+  it('uses track duration when it is known', () => {
+    expect(trackEndMs(8_000, 6_000)).toBe(8_000)
+  })
+
+  it('falls back to the last lyric timestamp when duration is unknown', () => {
+    expect(trackEndMs(null, 6_000)).toBe(6_000)
+    expect(trackEndMs(0, 6_000)).toBe(6_000)
+  })
+
+  it('clamps elapsed time at the track end', () => {
+    expect(clampTrackMs(12_000, 8_000)).toBe(8_000)
+    expect(clampTrackMs(-50, 8_000)).toBe(0)
+    expect(clampTrackMs(3_000, 8_000)).toBe(3_000)
   })
 })
 

@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Integration test against LRCLIB + (optionally) phils-bridge.
+// Integration test against LRCLIB.
 //
 // Run:
 //   node scripts/test-backends.mjs
@@ -20,10 +20,8 @@ const env = { ...process.env, ...loadDotEnv('.env.local') }
 
 const PASS = []
 const FAIL = []
-const SKIPPED = []
 function ok(name, detail = '') { console.log(`  ✓ ${name}${detail ? ` — ${detail}` : ''}`); PASS.push(name) }
 function fail(name, detail) { console.log(`  ✗ ${name} — ${detail}`); FAIL.push({ name, detail }) }
-function skip(name, why) { console.log(`  - ${name} (skipped: ${why})`); SKIPPED.push(name) }
 
 async function probe(label, url, opts = {}) {
   try {
@@ -89,40 +87,8 @@ console.log()
   }
 }
 
-// 4. phils-bridge /now-playing.json (used by v0.2.0 auto-detect)
-// Optional — depends on user having configured the bridge URL locally.
-{
-  // Try common defaults; skip if neither responds.
-  const candidates = [
-    'http://100.70.251.22:8790/now-playing.json',
-    'http://10.168.168.105:8790/now-playing.json',
-  ]
-  let found = false
-  for (const url of candidates) {
-    try {
-      const ctrl = new AbortController()
-      const timer = setTimeout(() => ctrl.abort(), 3_000)
-      const r = await fetch(url, { signal: ctrl.signal })
-      clearTimeout(timer)
-      if (r.ok) {
-        const body = await r.json()
-        if ('playing' in body && (typeof body.positionMs === 'number' || body.positionMs === null || body.positionMs === undefined)) {
-          ok('phils-bridge /now-playing.json contract', `playing=${body.playing}`)
-        } else {
-          fail('phils-bridge /now-playing.json contract', `bad shape: ${JSON.stringify(body).slice(0, 80)}`)
-        }
-        found = true
-        break
-      }
-    } catch {
-      // try next
-    }
-  }
-  if (!found) skip('phils-bridge /now-playing.json contract', 'bridge unreachable on default LAN/Tailscale URLs')
-}
-
 console.log()
-console.log(`Result: ${PASS.length} passed, ${FAIL.length} failed, ${SKIPPED.length} skipped`)
+console.log(`Result: ${PASS.length} passed, ${FAIL.length} failed`)
 if (FAIL.length > 0) {
   console.log('Failures:')
   for (const f of FAIL) console.log(`  - ${f.name}: ${f.detail}`)

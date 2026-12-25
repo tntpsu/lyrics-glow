@@ -69,12 +69,13 @@ export async function setOffsetMs(ms: number): Promise<void> {
   await writeRaw(KEY_OFFSET, String(Math.round(ms)))
 }
 
-export async function getBridgeUrl(): Promise<string> {
-  return (await readRaw(KEY_BRIDGE_URL)) ?? ''
-}
-
-export async function setBridgeUrl(url: string): Promise<void> {
-  await writeRaw(KEY_BRIDGE_URL, url.trim())
+/** Drop the retired local-bridge URL if an older install still has it. Never throws. */
+export async function clearLegacyBridgeUrl(): Promise<void> {
+  try {
+    await writeRaw(KEY_BRIDGE_URL, '')
+  } catch {
+    /* leftover keys must not block bootstrap */
+  }
 }
 
 export async function getAutoDetect(): Promise<boolean> {
