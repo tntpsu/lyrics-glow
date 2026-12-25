@@ -24,9 +24,12 @@ function start(command, args, extraEnv = {}) {
   return child
 }
 
-async function waitFor(url, label, timeoutMs = 20_000) {
+async function waitFor(url, label, timeoutMs = 20_000, child = null) {
   const started = Date.now()
   while (Date.now() - started < timeoutMs) {
+    if (child && child.exitCode !== null) {
+      throw new Error(`${label} exited early with code ${child.exitCode}`)
+    }
     try {
       const r = await fetch(url)
       if (r.ok || r.status === 404) return
@@ -82,9 +85,12 @@ async function runScenario(name, url) {
     'node_modules/@evenrealities/evenhub-simulator/bin/index.js',
     '--automation-port', String(SIM_PORT),
     url,
-  ])
+  ], {
+    LIBGL_ALWAYS_SOFTWARE: process.env.LIBGL_ALWAYS_SOFTWARE || '1',
+    WEBKIT_DISABLE_COMPOSITING_MODE: process.env.WEBKIT_DISABLE_COMPOSITING_MODE || '1',
+  })
   try {
-    await waitFor(`http://127.0.0.1:${SIM_PORT}/api/ping`, 'simulator')
+    await waitFor(`http://127.0.0.1:${SIM_PORT}/api/ping`, 'simulator', 45_000, sim)
     await delay(2_500)
     const code = await new Promise((resolve) => {
       const test = spawn('node', ['scripts/regression.mjs', `--scenario=${name}`], {
