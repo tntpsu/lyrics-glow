@@ -7,7 +7,7 @@
 //   - scripts/mock-backends.mjs for song-loaded / auto-detect scenarios
 //
 // `npm run test:e2e` starts those processes via scripts/run-e2e.mjs.
-// Pass --scenario=smoke|karaoke|plain|missing|error|autodetect to run one slice.
+// Pass --scenario=smoke|karaoke|plain|missing|error|search|rate|timeout|autodetect to run one slice.
 
 const SIM_BASE = process.env.SIM_BASE || 'http://127.0.0.1:9898'
 const MOCK_BASE = process.env.MOCK_BASE || 'http://127.0.0.1:8791'
@@ -279,6 +279,11 @@ async function runKaraoke() {
     return s.playing === '1' && Number(s.line) >= 6
   }, { label: 'reached last line', timeoutMs: 12_000 })
   check('end of song holds the last lyric line', Number(parseState(last.message).line) >= 6, last.message)
+
+  console.log('Elapsed time clamps at the track duration instead of counting forever')
+  await new Promise(r => setTimeout(r, 2_500))
+  const afterEnd = parseState(await latestState())
+  check('elapsed time clamps at the 8s track duration', Number(afterEnd.t) <= 8_000, JSON.stringify(afterEnd))
 }
 
 async function runPlain() {
@@ -310,8 +315,40 @@ async function runError() {
   check('HTTP error does not leave a loaded song', idle.message.includes('loaded=0'), idle.message)
 }
 
+async function runSearch() {
+  console.log('Scenario: /api/search fallback when /api/get 404s')
+  await bootLatch()
+  await waitForLog('[lyricsglow:load] status=ok', { label: 'search fallback loaded', timeoutMs: 10_000 })
+  const loaded = await waitForState(m => m.includes('loaded=1') && m.includes('plain=0'), { label: 'search song on glasses' })
+  check('search fallback loads synced lyrics after get 404', loaded.message.includes('track=Search%20Song') || loaded.message.includes('track=Search'), loaded.message)
+  const stats = await mockStats()
+  check('search fallback called /api/search', (stats.lrclibSearches || 0) >= 1, `searches=${stats.lrclibSearches}`)
+}
+
+async function runRate() {
+  console.log('Scenario: LRCLIB HTTP 429')
+  await bootLatch()
+  const err = await waitForLog('[lyricsglow:load] status=http', { label: 'rate limit', timeoutMs: 10_000 }).catch(() => null)
+  check('manual load surfaces LRCLIB 429', err !== null, err?.message ?? 'no http error log')
+  check('429 message is human-friendly', Boolean(err?.message?.includes('rate-limiting')), err?.message ?? 'no rate-limit detail')
+  check('429 message does not dump the raw status', Boolean(err && !/HTTP 429/.test(err.message)), err?.message ?? '')
+  const idle = await waitForState(m => m.includes('loaded=0'), { label: 'no song after 429' })
+  check('429 does not leave a loaded song', idle.message.includes('loaded=0'), idle.message)
+}
+
+async function runTimeout() {
+  console.log('Scenario: LRCLIB request timeout')
+  await bootLatch()
+  const err = await waitForLog('[lyricsglow:load] status=network', { label: 'timeout', timeoutMs: 10_000 }).catch(() => null)
+  check('manual load surfaces LRCLIB timeout', err !== null, err?.message ?? 'no timeout log')
+  check('timeout message is human-friendly', Boolean(err?.message?.includes('timed out')), err?.message ?? 'no timeout detail')
+  check('timeout message does not dump abort text', Boolean(err && !/aborted/i.test(err.message)), err?.message ?? '')
+  const idle = await waitForState(m => m.includes('loaded=0'), { label: 'no song after timeout' })
+  check('timeout does not leave a loaded song', idle.message.includes('loaded=0'), idle.message)
+}
+
 async function runAutodetect() {
-  console.log('Scenario: auto-detect against mock now-playing + LRCLIB')
+  console.log('Scenario: Spotify auto-detect against mock Spotify + LRCLIB')
   await bootLatch()
   await mockControl({ resetCounts: true, playing: false, track: '', artist: '', positionMs: 0, missingResolved: false, forceError: false })
 
@@ -336,11 +373,11 @@ async function runAutodetect() {
   const afterFail = await mockStats()
   const missingKey = 'missing song|fixture'
   const hitsAfterFail = afterFail.lrclibByTrack[missingKey] || 0
-  check('failed lookup hits LRCLIB once', hitsAfterFail === 1, `hits=${hitsAfterFail}`)
+  check('failed lookup hits LRCLIB get+search once', hitsAfterFail === 2, `hits=${hitsAfterFail}`)
   await new Promise(r => setTimeout(r, 4_000))
   const duringCooldown = await mockStats()
   const hitsDuring = duringCooldown.lrclibByTrack[missingKey] || 0
-  check('failed lookup is not retried on every poll', hitsDuring === 1, `hits=${hitsDuring}`)
+  check('failed lookup is not retried on every poll', hitsDuring === 2, `hits=${hitsDuring}`)
   const stillClear = parseState(await latestState())
   check('stale lyrics stay cleared during retry cooldown', stillClear.loaded === '0', JSON.stringify(stillClear))
 
@@ -393,6 +430,9 @@ async function main() {
   else if (SCENARIO === 'plain') await runPlain()
   else if (SCENARIO === 'missing') await runMissing()
   else if (SCENARIO === 'error') await runError()
+  else if (SCENARIO === 'search') await runSearch()
+  else if (SCENARIO === 'rate') await runRate()
+  else if (SCENARIO === 'timeout') await runTimeout()
   else if (SCENARIO === 'autodetect') await runAutodetect()
   else throw new Error(`unknown scenario ${SCENARIO}`)
 

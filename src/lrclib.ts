@@ -1,5 +1,6 @@
 // LRCLIB client. Public CORS-open API at https://lrclib.net — no key required.
 // Returns either time-synced (LRC string) or plain (string) lyrics.
+// /api/get is the exact-match lookup; /api/search is the fallback when get 404s.
 
 export interface LrclibTrack {
   /** LRCLIB-internal id of the matched record (informational only). */
@@ -30,9 +31,17 @@ export interface LrclibQuery {
 }
 
 const DEFAULT_BASE = 'https://lrclib.net'
-const FETCH_TIMEOUT_MS = 8_000
+const DEFAULT_TIMEOUT_MS = 8_000
+
+export const LRCLIB_RATE_LIMIT_MESSAGE =
+  'LRCLIB is rate-limiting requests. Wait a moment and try again.'
+export const LRCLIB_TIMEOUT_MESSAGE =
+  'LRCLIB request timed out. Check your connection and try again.'
+export const LRCLIB_NETWORK_MESSAGE =
+  'Could not reach LRCLIB. Check your connection and try again.'
 
 let base = DEFAULT_BASE
+let timeoutMs = DEFAULT_TIMEOUT_MS
 
 /** Override the LRCLIB origin. Used by the simulator e2e mock; production stays on lrclib.net. */
 export function setLrclibBase(url: string): void {
@@ -44,13 +53,18 @@ export function getLrclibBase(): string {
   return base
 }
 
+/** Override the request timeout. Used by the simulator e2e mock so timeout cases finish quickly. */
+export function setLrclibTimeoutMs(ms: number): void {
+  timeoutMs = Number.isFinite(ms) && ms > 0 ? ms : DEFAULT_TIMEOUT_MS
+}
+
 // v0.2.1: fetch-log hook so the phone-side debug panel can show every
 // LRCLIB call's URL, status, latency, and any error. Same pattern as
 // Glance v0.5.1 + Cue v0.3.4. Decoupled — main.ts wires the buffer.
 export interface LyricsFetchLog {
   ts: number
   url: string
-  via: 'lrclib' | 'phils-bridge'
+  via: 'lrclib'
   status: number | null
   ms: number
   ok: boolean
@@ -61,24 +75,71 @@ export function setLyricsLogger(sink: ((entry: LyricsFetchLog) => void) | null):
   logSink = sink
 }
 
-/**
- * Look up lyrics for a single (artist, track) pair. Wraps the GET /api/get endpoint.
- * Returns a tagged-union result so callers can render errors without try/catch sprawl.
- */
-export async function fetchLyrics(query: LrclibQuery): Promise<LrclibResult> {
-  if (!query.artistName.trim() || !query.trackName.trim()) {
-    return { ok: false, status: 'not-found', detail: 'Need both artist and track name' }
-  }
+function isAbortError(err: unknown): boolean {
+  if (!err || typeof err !== 'object') return false
+  const name = 'name' in err ? String((err as { name: unknown }).name) : ''
+  const msg = err instanceof Error ? err.message : String(err)
+  return name === 'AbortError' || /abort/i.test(msg) || /timed?\s*out/i.test(msg)
+}
+
+function httpDetail(status: number): string {
+  if (status === 429) return LRCLIB_RATE_LIMIT_MESSAGE
+  return `LRCLIB returned HTTP ${status}. Try again in a moment.`
+}
+
+function queryParams(query: LrclibQuery): URLSearchParams {
   const params = new URLSearchParams({
     artist_name: query.artistName.trim(),
     track_name: query.trackName.trim(),
   })
   if (query.albumName?.trim()) params.set('album_name', query.albumName.trim())
   if (query.duration && query.duration > 0) params.set('duration', String(Math.round(query.duration)))
+  return params
+}
 
+function normalizeTrack(json: Partial<LrclibTrack> & { name?: string }, query: LrclibQuery): LrclibTrack {
+  return {
+    id: json.id ?? 0,
+    trackName: json.trackName ?? json.name ?? query.trackName.trim(),
+    artistName: json.artistName ?? query.artistName.trim(),
+    duration: typeof json.duration === 'number' ? json.duration : null,
+    syncedLyrics: json.syncedLyrics ?? null,
+    plainLyrics: json.plainLyrics ?? null,
+  }
+}
+
+function hasLyrics(track: LrclibTrack): boolean {
+  return Boolean(track.syncedLyrics || track.plainLyrics)
+}
+
+/** Prefer a synced match; among those, prefer the closest duration when a hint is present. */
+export function pickSearchHit(hits: unknown[], query: LrclibQuery): LrclibTrack | null {
+  const tracks: LrclibTrack[] = []
+  for (const hit of hits) {
+    if (!hit || typeof hit !== 'object') continue
+    const track = normalizeTrack(hit as Partial<LrclibTrack> & { name?: string }, query)
+    if (hasLyrics(track)) tracks.push(track)
+  }
+  if (tracks.length === 0) return null
+  const synced = tracks.filter(t => t.syncedLyrics)
+  const pool = synced.length > 0 ? synced : tracks
+  if (query.duration && query.duration > 0) {
+    const target = query.duration
+    pool.sort((a, b) => {
+      const da = a.duration == null ? Number.POSITIVE_INFINITY : Math.abs(a.duration - target)
+      const db = b.duration == null ? Number.POSITIVE_INFINITY : Math.abs(b.duration - target)
+      return da - db
+    })
+  }
+  return pool[0] ?? null
+}
+
+async function requestJson(url: string): Promise<
+  | { ok: true; status: number; json: unknown; startedAt: number }
+  | { ok: false; result: LrclibResult; startedAt: number }
+> {
   const ctrl = new AbortController()
-  const timer = setTimeout(() => ctrl.abort(), FETCH_TIMEOUT_MS)
-  const url = `${base}/api/get?${params.toString()}`
+  const timer = setTimeout(() => ctrl.abort(), timeoutMs)
   const startedAt = Date.now()
   try {
     const resp = await fetch(url, {
@@ -87,31 +148,59 @@ export async function fetchLyrics(query: LrclibQuery): Promise<LrclibResult> {
     })
     if (resp.status === 404) {
       logSink?.({ ts: startedAt, url, via: 'lrclib', status: 404, ms: Date.now() - startedAt, ok: false, error: 'not found' })
-      return { ok: false, status: 'not-found' }
+      return { ok: false, result: { ok: false, status: 'not-found' }, startedAt }
     }
     if (!resp.ok) {
-      logSink?.({ ts: startedAt, url, via: 'lrclib', status: resp.status, ms: Date.now() - startedAt, ok: false, error: `HTTP ${resp.status}` })
-      return { ok: false, status: 'http', detail: `HTTP ${resp.status}` }
+      const detail = httpDetail(resp.status)
+      logSink?.({ ts: startedAt, url, via: 'lrclib', status: resp.status, ms: Date.now() - startedAt, ok: false, error: detail })
+      return { ok: false, result: { ok: false, status: 'http', detail }, startedAt }
     }
-    const json = (await resp.json()) as Partial<LrclibTrack> & {
-      // LRCLIB sometimes returns these alternate cases — normalise below.
-      name?: string
-    }
-    const track: LrclibTrack = {
-      id: json.id ?? 0,
-      trackName: json.trackName ?? json.name ?? query.trackName.trim(),
-      artistName: json.artistName ?? query.artistName.trim(),
-      duration: typeof json.duration === 'number' ? json.duration : null,
-      syncedLyrics: json.syncedLyrics ?? null,
-      plainLyrics: json.plainLyrics ?? null,
-    }
-    logSink?.({ ts: startedAt, url, via: 'lrclib', status: resp.status, ms: Date.now() - startedAt, ok: true })
-    return { ok: true, track }
+    const json = await resp.json()
+    return { ok: true, status: resp.status, json, startedAt }
   } catch (err) {
-    const msg = err instanceof Error ? err.message : String(err)
-    logSink?.({ ts: startedAt, url, via: 'lrclib', status: null, ms: Date.now() - startedAt, ok: false, error: msg })
-    return { ok: false, status: 'network', detail: msg }
+    const detail = isAbortError(err) ? LRCLIB_TIMEOUT_MESSAGE : LRCLIB_NETWORK_MESSAGE
+    logSink?.({ ts: startedAt, url, via: 'lrclib', status: null, ms: Date.now() - startedAt, ok: false, error: detail })
+    return { ok: false, result: { ok: false, status: 'network', detail }, startedAt }
   } finally {
     clearTimeout(timer)
   }
+}
+
+/**
+ * Look up lyrics for a single (artist, track) pair.
+ * Tries GET /api/get first; on 404, falls back to GET /api/search and prefers
+ * a synced match (and the closest duration when a hint is available).
+ */
+export async function fetchLyrics(query: LrclibQuery): Promise<LrclibResult> {
+  if (!query.artistName.trim() || !query.trackName.trim()) {
+    return { ok: false, status: 'not-found', detail: 'Need both artist and track name' }
+  }
+  const params = queryParams(query)
+  const getUrl = `${base}/api/get?${params.toString()}`
+  const got = await requestJson(getUrl)
+  if (got.ok) {
+    const track = normalizeTrack(got.json as Partial<LrclibTrack> & { name?: string }, query)
+    logSink?.({ ts: got.startedAt, url: getUrl, via: 'lrclib', status: got.status, ms: Date.now() - got.startedAt, ok: true })
+    return { ok: true, track }
+  }
+  if (got.result.ok === false && got.result.status !== 'not-found') {
+    return got.result
+  }
+
+  const searchUrl = `${base}/api/search?${params.toString()}`
+  const searched = await requestJson(searchUrl)
+  if (!searched.ok) {
+    if (searched.result.ok === false && searched.result.status === 'not-found') {
+      return { ok: false, status: 'not-found' }
+    }
+    return searched.result
+  }
+  const hits = Array.isArray(searched.json) ? searched.json : []
+  const picked = pickSearchHit(hits, query)
+  if (!picked) {
+    logSink?.({ ts: searched.startedAt, url: searchUrl, via: 'lrclib', status: searched.status, ms: Date.now() - searched.startedAt, ok: false, error: 'not found' })
+    return { ok: false, status: 'not-found' }
+  }
+  logSink?.({ ts: searched.startedAt, url: searchUrl, via: 'lrclib', status: searched.status, ms: Date.now() - searched.startedAt, ok: true })
+  return { ok: true, track: picked }
 }

@@ -2,13 +2,24 @@
 // real network — verifies request shape and result-tag mapping.
 
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { fetchLyrics, getLrclibBase, setLrclibBase } from '../src/lrclib'
+import {
+  fetchLyrics,
+  getLrclibBase,
+  LRCLIB_NETWORK_MESSAGE,
+  LRCLIB_RATE_LIMIT_MESSAGE,
+  LRCLIB_TIMEOUT_MESSAGE,
+  pickSearchHit,
+  setLrclibBase,
+  setLrclibTimeoutMs,
+} from '../src/lrclib'
 
 const ORIGINAL_FETCH = globalThis.fetch
 
 afterEach(() => {
   globalThis.fetch = ORIGINAL_FETCH
   setLrclibBase('')
+  setLrclibTimeoutMs(8_000)
+  vi.useRealTimers()
   vi.restoreAllMocks()
 })
 
@@ -68,11 +79,52 @@ describe('fetchLyrics', () => {
     expect(capturedUrl).toContain('duration=354')
   })
 
-  it('maps 404 to not-found', async () => {
+  it('falls back to /api/search when /api/get returns 404', async () => {
+    const urls: string[] = []
+    globalThis.fetch = vi.fn(async (url: string) => {
+      urls.push(url)
+      if (url.includes('/api/get?')) return new Response('', { status: 404 })
+      return new Response(JSON.stringify([
+        {
+          id: 9,
+          trackName: 'Search Song',
+          artistName: 'Fixture',
+          duration: 8,
+          syncedLyrics: '[00:00.00] Found via search',
+          plainLyrics: 'Found via search',
+        },
+      ]), { status: 200, headers: { 'Content-Type': 'application/json' } })
+    }) as unknown as typeof fetch
+    const r = await fetchLyrics({
+      artistName: 'Fixture',
+      trackName: 'Search Song',
+      albumName: 'Fixture Album',
+      duration: 8,
+    })
+    expect(urls[0]).toContain('/api/get?')
+    expect(urls[1]).toContain('/api/search?')
+    expect(urls[1]).toContain('album_name=Fixture+Album')
+    expect(urls[1]).toContain('duration=8')
+    expect(r.ok).toBe(true)
+    if (r.ok) expect(r.track.syncedLyrics).toContain('Found via search')
+  })
+
+  it('maps 404 on both get and search to not-found', async () => {
     globalThis.fetch = vi.fn(async () => new Response('', { status: 404 })) as unknown as typeof fetch
     const r = await fetchLyrics({ artistName: 'x', trackName: 'y' })
     expect(r.ok).toBe(false)
     if (!r.ok) expect(r.status).toBe('not-found')
+  })
+
+  it('maps HTTP 429 to a human-friendly rate-limit message', async () => {
+    globalThis.fetch = vi.fn(async () => new Response('', { status: 429 })) as unknown as typeof fetch
+    const r = await fetchLyrics({ artistName: 'x', trackName: 'y' })
+    expect(r.ok).toBe(false)
+    if (!r.ok) {
+      expect(r.status).toBe('http')
+      expect(r.detail).toBe(LRCLIB_RATE_LIMIT_MESSAGE)
+      expect(r.detail).not.toMatch(/429/)
+    }
   })
 
   it('maps non-404 non-2xx to http error', async () => {
@@ -100,7 +152,7 @@ describe('fetchLyrics', () => {
     expect(captured.startsWith('http://127.0.0.1:8791/api/get?')).toBe(true)
   })
 
-  it('maps fetch throw to network error', async () => {
+  it('maps fetch throw to a human-friendly network error', async () => {
     globalThis.fetch = vi.fn(async () => {
       throw new TypeError('Failed to fetch')
     }) as unknown as typeof fetch
@@ -108,7 +160,45 @@ describe('fetchLyrics', () => {
     expect(r.ok).toBe(false)
     if (!r.ok) {
       expect(r.status).toBe('network')
-      expect(r.detail).toMatch(/Failed to fetch/)
+      expect(r.detail).toBe(LRCLIB_NETWORK_MESSAGE)
+      expect(r.detail).not.toMatch(/Failed to fetch/)
     }
+  })
+
+  it('maps abort/timeout to a human-friendly timeout message', async () => {
+    vi.useFakeTimers()
+    setLrclibTimeoutMs(50)
+    globalThis.fetch = vi.fn((_url: string, init?: RequestInit) => new Promise((_resolve, reject) => {
+      init?.signal?.addEventListener('abort', () => {
+        reject(Object.assign(new Error('The operation was aborted'), { name: 'AbortError' }))
+      })
+    })) as unknown as typeof fetch
+    const pending = fetchLyrics({ artistName: 'x', trackName: 'y' })
+    await vi.advanceTimersByTimeAsync(50)
+    const r = await pending
+    expect(r.ok).toBe(false)
+    if (!r.ok) {
+      expect(r.status).toBe('network')
+      expect(r.detail).toBe(LRCLIB_TIMEOUT_MESSAGE)
+      expect(r.detail).not.toMatch(/aborted/i)
+    }
+  })
+})
+
+describe('pickSearchHit', () => {
+  it('prefers a synced match over a plain-only hit', () => {
+    const picked = pickSearchHit([
+      { trackName: 't', artistName: 'a', duration: 8, syncedLyrics: null, plainLyrics: 'plain' },
+      { trackName: 't', artistName: 'a', duration: 8, syncedLyrics: '[00:00.00] synced', plainLyrics: 'plain' },
+    ], { artistName: 'a', trackName: 't' })
+    expect(picked?.syncedLyrics).toContain('synced')
+  })
+
+  it('prefers the closest duration among synced matches', () => {
+    const picked = pickSearchHit([
+      { trackName: 't', artistName: 'a', duration: 200, syncedLyrics: '[00:00.00] long', plainLyrics: null },
+      { trackName: 't', artistName: 'a', duration: 9, syncedLyrics: '[00:00.00] close', plainLyrics: null },
+    ], { artistName: 'a', trackName: 't', duration: 8 })
+    expect(picked?.syncedLyrics).toContain('close')
   })
 })

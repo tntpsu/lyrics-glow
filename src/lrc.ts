@@ -66,6 +66,22 @@ export function lyricClockMs(trackMs: number, offsetMs: number): number {
 }
 
 /**
+ * End of the playback clock. Prefer the known track duration; otherwise
+ * clamp at the last lyric timestamp so elapsed time cannot run forever.
+ */
+export function trackEndMs(durationMs: number | null | undefined, lastLyricMs: number): number {
+  if (typeof durationMs === 'number' && durationMs > 0) return durationMs
+  return Math.max(0, lastLyricMs)
+}
+
+/** Keep the playback clock inside [0, endMs] when an end is known. */
+export function clampTrackMs(trackMs: number, endMs: number): number {
+  const t = Math.max(0, trackMs)
+  if (endMs > 0) return Math.min(t, endMs)
+  return t
+}
+
+/**
  * Return the index of the lyric line that should be "current" at `nowMs`.
  * Convention: the active line is the one whose timestamp is the largest one ≤ nowMs.
  * Returns -1 if `nowMs` is before the first line (so callers can render a leading gap).

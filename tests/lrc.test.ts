@@ -2,7 +2,7 @@
 // No DOM, no network — these run fast in vitest's default node env.
 
 import { describe, expect, it } from 'vitest'
-import { parseLrc, pickLineIndex, lineWindow, lyricClockMs } from '../src/lrc'
+import { parseLrc, pickLineIndex, lineWindow, lyricClockMs, trackEndMs, clampTrackMs } from '../src/lrc'
 
 describe('parseLrc', () => {
   it('returns [] for empty/null input', () => {
@@ -90,6 +90,23 @@ describe('lyricClockMs', () => {
 
   it('zero offset leaves the playback clock unchanged', () => {
     expect(lyricClockMs(1_500, 0)).toBe(1_500)
+  })
+})
+
+describe('trackEndMs / clampTrackMs', () => {
+  it('uses track duration when it is known', () => {
+    expect(trackEndMs(8_000, 6_000)).toBe(8_000)
+  })
+
+  it('falls back to the last lyric timestamp when duration is unknown', () => {
+    expect(trackEndMs(null, 6_000)).toBe(6_000)
+    expect(trackEndMs(0, 6_000)).toBe(6_000)
+  })
+
+  it('clamps elapsed time at the track end', () => {
+    expect(clampTrackMs(12_000, 8_000)).toBe(8_000)
+    expect(clampTrackMs(-50, 8_000)).toBe(0)
+    expect(clampTrackMs(3_000, 8_000)).toBe(3_000)
   })
 })
 

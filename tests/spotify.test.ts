@@ -12,14 +12,17 @@ import {
   exchangeCodeForTokens,
   fetchCurrentlyPlaying,
   generateCodeVerifier,
+  getSpotifyApiBase,
   readAuthCodeFromUrl,
   refreshTokens,
+  setSpotifyApiBase,
   SPOTIFY_FETCH_TIMEOUT_MS,
 } from '../src/spotify'
 
 const ORIGINAL_FETCH = globalThis.fetch
 afterEach(() => {
   globalThis.fetch = ORIGINAL_FETCH
+  setSpotifyApiBase('')
   vi.useRealTimers()
   vi.restoreAllMocks()
 })
@@ -150,6 +153,7 @@ describe('fetchCurrentlyPlaying', () => {
           name: 'Song',
           duration_ms: 234567,
           artists: [{ name: 'Artist A' }, { name: 'Artist B' }],
+          album: { name: 'Album Name' },
         },
       }), { status: 200, headers: { 'Content-Type': 'application/json' } }),
     ) as unknown as typeof fetch
@@ -161,7 +165,21 @@ describe('fetchCurrentlyPlaying', () => {
       expect(r.track.artist).toBe('Artist A, Artist B')
       expect(r.track.source).toBe('Spotify')
       expect(r.track.positionMs).toBe(12345)
+      expect(r.track.album).toBe('Album Name')
+      expect(r.track.durationMs).toBe(234567)
     }
+  })
+
+  it('honours setSpotifyApiBase so e2e mocks can stand in for api.spotify.com', async () => {
+    setSpotifyApiBase('http://127.0.0.1:8791/v1')
+    expect(getSpotifyApiBase()).toBe('http://127.0.0.1:8791/v1')
+    let captured = ''
+    globalThis.fetch = vi.fn(async (url: string) => {
+      captured = url
+      return new Response(null, { status: 204 })
+    }) as unknown as typeof fetch
+    await fetchCurrentlyPlaying('AT')
+    expect(captured).toBe('http://127.0.0.1:8791/v1/me/player/currently-playing')
   })
 
   it('aborts a hung currently-playing request after the timeout', async () => {

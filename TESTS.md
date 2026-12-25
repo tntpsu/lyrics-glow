@@ -1,16 +1,19 @@
 # TESTS — coverage matrix (lyrics-glow v0.4.0)
 
-Last updated: 2026-12-25 (auto-detect / offset fixes, mock-backed simulator suite, CI build + e2e).
+Last updated: 2026-12-25 (bridge-free public build: manual LRCLIB + optional Spotify auto-detect).
 
 Full taxonomy + discipline: `~/.claude/skills/coverage-matrix/SKILL.md`. Empty cells block the next ship. `/ship-app` blocks if this file has unfilled cells.
 
 ## Use case × failure mode
 
-| Use case | Happy | No track playing | LRCLIB miss | Bridge unreachable | Drift > 2s | Track change |
+| Use case | Happy | No track playing | LRCLIB miss | Spotify unreachable | Drift > 2s | Track change |
 |---|---|---|---|---|---|---|
 | Manual paste track → fetch lyrics | e2e (mock LRCLIB) | manual:hw | e2e | n/a | n/a | n/a |
-| Auto-detect Mac-side music (phils-bridge) | e2e (mock bridge) | e2e | e2e | manual:hw | e2e | e2e |
+| `/api/search` fallback when `/api/get` 404s | e2e + unit:lrclib | n/a | e2e | n/a | n/a | n/a |
+| LRCLIB 429 / timeout messaging | e2e + unit:lrclib | n/a | n/a | n/a | n/a | n/a |
+| Auto-detect Spotify currently-playing | e2e (mock Spotify) | e2e | e2e | manual:hw | e2e | e2e |
 | Karaoke 3-line scroll | e2e | n/a | n/a | n/a | n/a | e2e |
+| End-of-song elapsed clamp | e2e + unit:lrc | n/a | n/a | n/a | n/a | n/a |
 | Tap-pause-resume | e2e | n/a | n/a | n/a | n/a | n/a |
 | Swipe-bias offset | e2e | n/a | n/a | n/a | n/a | n/a |
 | v0.4.0 contextual menu: Lyrics earlier / later move the persisted offset by 500 ms (state marker `offset=`), Restart with no song is a no-op; spec passes the SDK page-menu validator; `stepOffset` clamps to the slider range | e2e + unit:menu + unit:lrc (`lyricClockMs`) | unit:menu (limits, unique ids, no exit item, clamp) | n/a | n/a | n/a | n/a |
@@ -18,28 +21,26 @@ Full taxonomy + discipline: `~/.claude/skills/coverage-matrix/SKILL.md`. Empty c
 | SDK floor: pin ≥ 0.0.16, installed = pin, `app.json` `min_sdk_version` = installed (0.0.14 / 0.0.15 re-fire timers, see KNOWN_QUIRKS) | unit:sdk-floor | unit:sdk-floor | n/a | n/a | n/a | n/a |
 | Position-anchored clock | unit:lrc | unit:lrc | n/a | n/a | n/a | n/a |
 | Drift correction (re-anchor on >2s) | e2e + unit:lrc | n/a | n/a | manual:hw | e2e | e2e |
-| LRC parser (multi-stamp, dedupe) | unit:lrc:23 | unit:lrc:rejects | n/a | n/a | n/a | n/a |
-| LRCLIB HTTP client | unit:lrclib | n/a | unit:lrclib | manual:hw | n/a | n/a |
-| Last-song memory (resume mid-line) | unit:storage TODO | n/a | n/a | n/a | n/a | n/a |
-| Last-track-id storage | unit:storage TODO | n/a | n/a | n/a | n/a | n/a |
-| Bridge polling at 5s cadence | manual:hw | manual:hw | n/a | manual:hw | manual:hw | manual:hw |
+| LRC parser (multi-stamp, dedupe) | unit:lrc | unit:lrc:rejects | n/a | n/a | n/a | n/a |
+| LRCLIB HTTP client | unit:lrclib | n/a | unit:lrclib | n/a | n/a | n/a |
+| Last-song memory | unit:storage | n/a | n/a | n/a | n/a | n/a |
+| Legacy bridge-url storage key is cleared and ignored | unit:storage | n/a | n/a | n/a | n/a | n/a |
+| Spotify poll cadence 3s | e2e | e2e | n/a | manual:hw | e2e | e2e |
 
 ## By dimension (status)
 
-- **Static:** lint+tsc ✓, app-json validation ✓
-- **Unit:** 69/69 tests passing (LRC parser + binary-search line picker + offset clock + auto-detect helpers + Spotify timeout + menu + SDK floor)
-- **E2E:** `npm run test:e2e` boots a local mock LRCLIB/now-playing server, Vite, and the simulator, then runs smoke + karaoke + plain + not-found + HTTP error + auto-detect scenarios (40/40). The double-tap exit runs last in the smoke scenario: simulator 0.9.5 honours `shutDownPageContainer`, so every input after it is dropped.
+- **Static:** lint+tsc ✓, app-json validation ✓ (public HTTPS origins only; zero stale-IP warnings)
+- **Unit:** 73/73 tests passing (LRC parser + binary-search line picker + offset clock + end-of-song clamp + auto-detect helpers + LRCLIB search/429/timeout + Spotify timeout + menu + SDK floor + legacy storage cleanup)
+- **E2E:** `npm run test:e2e` boots a local mock LRCLIB/Spotify server, Vite, and the simulator, then runs smoke + karaoke + plain + not-found + HTTP error + search fallback + 429 + timeout + Spotify auto-detect (51/51). The double-tap exit runs last in the smoke scenario: simulator 0.9.5 honours `shutDownPageContainer`, so every input after it is dropped.
 - **Backend integration:** `scripts/test-backends.mjs` — LRCLIB live fetch
 - **Performance:** 250ms re-render cadence (faster than dashboard's 10s heartbeat) — verified by hand
-- **Security:** Spotify dev-app credentials in `.env` (v0.3 path); no secrets in source ✓
-- **Privacy:** no song history persisted server-side; bridge is local-only
-- **Migration:** v0.1 → v0.2 added auto-detect + position-anchored clock + drift-correction — verified
-- **Regression:** drift-correction (re-anchor when our clock and Mac clock diverge >2s), track-change detection
+- **Security:** Spotify PKCE tokens in Even Hub storage; no secrets in source ✓
+- **Privacy:** no song history persisted server-side; lookups go to LRCLIB, optional auto-detect goes to Spotify
+- **Migration:** leftover `lyricsglow:bridge-url:v1` keys are cleared on boot and ignored
+- **Regression:** drift-correction (re-anchor when our clock and Spotify diverge >2s), track-change detection, failed-lookup cooldown
 
-## Outstanding gaps before v0.3 ship (Spotify Web API)
+## Outstanding gaps
 
-- [ ] Spotify OAuth flow integration test (mock + real)
+- [ ] Live Spotify OAuth flow on a real phone (e2e uses injected mock tokens)
 - [ ] Musixmatch fallback when LRCLIB misses
-- [ ] iPhone playback auto-detect (currently Mac-only via phils-bridge)
-- [ ] Storage round-trip tests for last-song / last-track-id
-- [ ] Network whitelist consistency check (LRCLIB + future Spotify + Musixmatch hosts)
+- [ ] Phone-side MediaSession auto-detect (no Spotify developer app)

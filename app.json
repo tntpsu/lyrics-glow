@@ -9,13 +9,11 @@
   "permissions": [
     {
       "name": "network",
-      "desc": "Fetches time-synced lyrics from LRCLIB (no account required) for the song you enter on the phone settings page. In auto-detect mode polls Spotify Web API for the currently-playing track (user-authenticated via PKCE OAuth) or the user's phils-bridge LAN/Tailscale endpoint as a fallback.",
+      "desc": "Fetches time-synced lyrics from LRCLIB (no account required) for the song you enter on the phone settings page. Optional Spotify auto-detect uses Spotify OAuth and the Spotify Web API to read the currently playing track.",
       "whitelist": [
         "https://lrclib.net",
         "https://accounts.spotify.com",
-        "https://api.spotify.com",
-        "http://100.70.251.22:8790",
-        "http://10.168.168.105:8790"
+        "https://api.spotify.com"
       ]
     }
   ],

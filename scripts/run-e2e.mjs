@@ -120,7 +120,15 @@ async function main() {
     ['plain', e2eUrl({ autoload: '1', artist: 'Fixture', track: 'Plain Song' })],
     ['missing', e2eUrl({ autoload: '1', artist: 'Fixture', track: 'Missing Song' })],
     ['error', e2eUrl({ autoload: '1', artist: 'Fixture', track: 'Error Song' })],
-    ['autodetect', e2eUrl({ autodetect: '1', bridge: MOCK_BASE })],
+    ['search', e2eUrl({ autoload: '1', artist: 'Fixture', track: 'Search Song' })],
+    ['rate', e2eUrl({ autoload: '1', artist: 'Fixture', track: 'Rate Song' })],
+    ['timeout', e2eUrl({ autoload: '1', artist: 'Fixture', track: 'Timeout Song', timeoutMs: '800' })],
+    ['autodetect', e2eUrl({
+      autodetect: '1',
+      spotify: `${MOCK_BASE}/v1`,
+      spotifyToken: 'e2e-token',
+      spotifyClientId: 'e2e-client',
+    })],
   ]
 
   let failed = false

@@ -7,18 +7,12 @@ import {
 } from '../src/autodetect'
 
 describe('canEnableAutoDetect', () => {
-  it('allows Spotify-only auto-detect with no bridge URL', () => {
-    expect(canEnableAutoDetect(true, '')).toBe(true)
-    expect(canEnableAutoDetect(true, '   ')).toBe(true)
+  it('allows Spotify-only auto-detect', () => {
+    expect(canEnableAutoDetect(true)).toBe(true)
   })
 
-  it('allows a bridge URL with no Spotify session', () => {
-    expect(canEnableAutoDetect(false, 'http://127.0.0.1:8791')).toBe(true)
-  })
-
-  it('rejects enable when neither Spotify nor a bridge is configured', () => {
-    expect(canEnableAutoDetect(false, '')).toBe(false)
-    expect(canEnableAutoDetect(false, '   ')).toBe(false)
+  it('rejects enable when Spotify is not connected', () => {
+    expect(canEnableAutoDetect(false)).toBe(false)
   })
 })
 

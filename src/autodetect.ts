@@ -5,9 +5,9 @@
 /** After a failed LRCLIB lookup on track change, wait this long before retrying. */
 export const LOOKUP_RETRY_MS = 8_000
 
-/** Auto-detect can run from Spotify OAuth alone, or from a phils-bridge URL. */
-export function canEnableAutoDetect(spotifyConnected: boolean, bridgeUrl: string): boolean {
-  return spotifyConnected || bridgeUrl.trim().length > 0
+/** Auto-detect can run only after the user connects Spotify. */
+export function canEnableAutoDetect(spotifyConnected: boolean): boolean {
+  return spotifyConnected
 }
 
 /**
