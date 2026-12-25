@@ -55,6 +55,17 @@ export function parseLrc(raw: string): LrcLine[] {
 }
 
 /**
+ * Apply the manual offset to the playback clock before picking a line.
+ * Negative offset → lyrics appear earlier (look further ahead on the track).
+ * Positive offset → lyrics appear later (look further back on the track).
+ * Matches the phone copy "Negative = lyrics show earlier" and the menu
+ * labels "Lyrics earlier / later 500ms".
+ */
+export function lyricClockMs(trackMs: number, offsetMs: number): number {
+  return trackMs - offsetMs
+}
+
+/**
  * Return the index of the lyric line that should be "current" at `nowMs`.
  * Convention: the active line is the one whose timestamp is the largest one ≤ nowMs.
  * Returns -1 if `nowMs` is before the first line (so callers can render a leading gap).

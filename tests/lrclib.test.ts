@@ -2,12 +2,13 @@
 // real network — verifies request shape and result-tag mapping.
 
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { fetchLyrics } from '../src/lrclib'
+import { fetchLyrics, getLrclibBase, setLrclibBase } from '../src/lrclib'
 
 const ORIGINAL_FETCH = globalThis.fetch
 
 afterEach(() => {
   globalThis.fetch = ORIGINAL_FETCH
+  setLrclibBase('')
   vi.restoreAllMocks()
 })
 
@@ -82,6 +83,21 @@ describe('fetchLyrics', () => {
       expect(r.status).toBe('http')
       expect(r.detail).toMatch(/503/)
     }
+  })
+
+  it('honours setLrclibBase so e2e mocks can stand in for lrclib.net', async () => {
+    setLrclibBase('http://127.0.0.1:8791')
+    expect(getLrclibBase()).toBe('http://127.0.0.1:8791')
+    let captured = ''
+    globalThis.fetch = vi.fn(async (url: string) => {
+      captured = url
+      return new Response(JSON.stringify({ trackName: 't', artistName: 'a' }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      })
+    }) as unknown as typeof fetch
+    await fetchLyrics({ artistName: 'a', trackName: 't' })
+    expect(captured.startsWith('http://127.0.0.1:8791/api/get?')).toBe(true)
   })
 
   it('maps fetch throw to network error', async () => {

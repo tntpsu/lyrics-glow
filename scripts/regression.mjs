@@ -1,34 +1,17 @@
 #!/usr/bin/env node
-// End-to-end smoke test for Lyrics Glow via the Even Hub simulator HTTP API.
+// End-to-end simulator regression for Lyrics Glow.
 //
-// Scope: this verifies the deterministic, offline-safe parts of the UX —
-// boot completes, the 250ms render tick emits state logs, gestures with
-// no song loaded don't crash. The song-loaded karaoke flow itself
-// (LRCLIB lookup, time-sync line advance, swipe-bias, play/pause) is
-// covered by the unit tests on lrc.ts and lrclib.ts (parser + binary
-// search + fetch-mocked transport, 23 tests passing).
+// Requires:
+//   - Vite dev server (so e2e query hooks are active)
+//   - evenhub-simulator with --automation-port
+//   - scripts/mock-backends.mjs for song-loaded / auto-detect scenarios
 //
-// Why not exercise the full karaoke flow here: the simulator's
-// automation API only exposes ping/screenshot/console/input — no
-// DOM-eval, no storage injection, no synthetic-network fixture. Loading
-// a song would require a real LRCLIB call, making the test
-// network-dependent and flaky in CI. The integration test for the full
-// path is manual: `npm run dev`, open the simulator, type a song,
-// hit Load, watch the karaoke window.
-//
-// Prereqs (run manually first):
-//   1. cd ~/Documents/lyrics-glow && npm run dev          # Vite on :5177
-//   2. npm run sim                                 # simulator on :9898
-//
-// Then: npm run test:e2e
+// `npm run test:e2e` starts those processes via scripts/run-e2e.mjs.
+// Pass --scenario=smoke|karaoke|plain|missing|error|autodetect to run one slice.
 
-import { writeFile, mkdir } from 'node:fs/promises'
-import { dirname, join } from 'node:path'
-import { fileURLToPath } from 'node:url'
-
-const SIM_BASE = 'http://127.0.0.1:9898'
-const HERE = dirname(fileURLToPath(import.meta.url))
-const OUT_DIR = join(HERE, '..', 'tests', 'screenshots-regression')
+const SIM_BASE = process.env.SIM_BASE || 'http://127.0.0.1:9898'
+const MOCK_BASE = process.env.MOCK_BASE || 'http://127.0.0.1:8791'
+const SCENARIO = (process.argv.find(a => a.startsWith('--scenario=')) || '--scenario=smoke').slice('--scenario='.length)
 
 let lastConsoleId = -1
 let pass = 0
@@ -52,7 +35,7 @@ async function fetchConsoleEntries() {
   const body = await r.json()
   return body.entries ?? []
 }
-async function waitForState(predicate, { timeoutMs = 6_000, label } = {}) {
+async function waitForState(predicate, { timeoutMs = 8_000, label } = {}) {
   const started = Date.now()
   while (Date.now() - started < timeoutMs) {
     const entries = await fetchConsoleEntries()
@@ -64,15 +47,44 @@ async function waitForState(predicate, { timeoutMs = 6_000, label } = {}) {
       }
       if (e.id > lastConsoleId) lastConsoleId = e.id
     }
-    await new Promise(r => setTimeout(r, 200))
+    await new Promise(r => setTimeout(r, 150))
   }
   throw new Error(`timed out waiting for state: ${label ?? '(unlabeled)'}`)
 }
+async function waitForLog(substr, { timeoutMs = 8_000, label } = {}) {
+  // One-shot logs such as `[lyricsglow:load]` often fire during bootstrap,
+  // before this script starts. Search the whole buffer, not only new ids.
+  const started = Date.now()
+  while (Date.now() - started < timeoutMs) {
+    const entries = await fetchConsoleEntries()
+    for (const e of entries) {
+      if (typeof e.message === 'string' && e.message.includes(substr)) {
+        if (e.id > lastConsoleId) lastConsoleId = e.id
+        return e
+      }
+    }
+    await new Promise(r => setTimeout(r, 150))
+  }
+  throw new Error(`timed out waiting for log: ${label ?? substr}`)
+}
+async function latestState() {
+  const entries = await fetchConsoleEntries()
+  for (let i = entries.length - 1; i >= 0; i -= 1) {
+    const e = entries[i]
+    if (typeof e.message === 'string' && e.message.includes('[lyricsglow:state]')) return e.message
+  }
+  return ''
+}
+function parseState(message) {
+  const out = {}
+  for (const part of message.replace('[lyricsglow:state]', '').trim().split(/\s+/)) {
+    const eq = part.indexOf('=')
+    if (eq === -1) continue
+    out[part.slice(0, eq)] = part.slice(eq + 1)
+  }
+  return out
+}
 async function countStateLogs(durationMs) {
-  // Sample over `durationMs`, return count of [lyricsglow:state] logs that
-  // appeared during the window. Used to confirm the 250ms render tick is
-  // alive (we expect ~4 per second). Snapshot the buffer's max id BEFORE
-  // sleeping so we don't compete with `lastConsoleId` bookkeeping.
   const before = await fetchConsoleEntries()
   const startId = before.length > 0 ? before[before.length - 1].id : -1
   await new Promise(r => setTimeout(r, durationMs))
@@ -80,12 +92,6 @@ async function countStateLogs(durationMs) {
   const fresh = after.filter(e => e.id > startId && typeof e.message === 'string' && e.message.includes('[lyricsglow:state]'))
   if (fresh.length > 0) lastConsoleId = Math.max(lastConsoleId, fresh[fresh.length - 1].id)
   return fresh.length
-}
-async function screenshot(name) {
-  await mkdir(OUT_DIR, { recursive: true })
-  const r = await fetch(`${SIM_BASE}/api/screenshot/glasses`)
-  const buf = Buffer.from(await r.arrayBuffer())
-  await writeFile(join(OUT_DIR, `${name}.png`), buf)
 }
 function check(label, condition, detail = '') {
   if (condition) {
@@ -97,21 +103,38 @@ function check(label, condition, detail = '') {
     fail += 1
   }
 }
+async function mockControl(body) {
+  const r = await fetch(`${MOCK_BASE}/control`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  })
+  if (!r.ok) throw new Error(`mock control failed: ${r.status}`)
+  return r.json()
+}
+async function mockStats() {
+  const r = await fetch(`${MOCK_BASE}/stats`)
+  if (!r.ok) throw new Error(`mock stats failed: ${r.status}`)
+  return r.json()
+}
+const menuPick = async (index) => {
+  await input('context_menu')
+  await new Promise(r => setTimeout(r, 400))
+  for (let i = 0; i < index; i += 1) await input('down')
+  await input('click')
+  await new Promise(r => setTimeout(r, 900))
+}
 
-async function main() {
-  console.log('Lyrics Glow regression test (smoke)')
-  console.log(`  simulator: ${SIM_BASE}`)
-  console.log()
-
-  await ping()
-  // Reset lastConsoleId so we catch any state log that fires after this point.
-  // If a tick has already fired in the past 250ms, waitForState will pick the
-  // next one within the timeout regardless.
+async function bootLatch() {
   const initial = await fetchConsoleEntries()
   if (initial.length > 0) lastConsoleId = initial[initial.length - 1].id
+}
+
+async function runSmoke() {
+  console.log('Scenario: smoke (no song)')
+  await bootLatch()
 
   console.log('1. App boots and idle-ticks')
-  await screenshot('01-initial')
   const idle = await waitForState(
     m => m.includes('loaded=0') && m.includes('playing=0'),
     { label: 'idle ticking with no song loaded' },
@@ -119,23 +142,16 @@ async function main() {
   check('app boots and idle ticks', idle.message.includes('loaded=0'), idle.message)
 
   console.log('2. Render loop keeps producing state logs (sample 3s, expect ≥2)')
-  // The simulator's ShadowTimer wrapper throttles setInterval well below the
-  // requested 250ms — empirically about 1 tick/sec. We just need to confirm
-  // the loop is alive, not that it hits the requested rate (which the
-  // packaged WebView on real glasses is likely to honour better).
   const ticks = await countStateLogs(3_000)
   check('render loop keeps ticking', ticks >= 2, `${ticks} state logs in 3s`)
-  await screenshot('02-ticking')
 
   console.log('3. Tap with no song loaded — no-op, state unchanged')
   await input('click')
-  // We don't expect a transition; just confirm the next tick still shows loaded=0.
   const afterTap = await waitForState(
     m => m.includes('loaded=0'),
     { label: 'state stays at loaded=0 after tap-without-song' },
   )
   check('tap with no song is a no-op', afterTap.message.includes('playing=0'), afterTap.message)
-  await screenshot('03-after-tap')
 
   console.log('4. Swipe down with no song — no bias change (song-empty guard)')
   await input('down')
@@ -143,32 +159,16 @@ async function main() {
     m => m.includes('loaded=0'),
     { label: 'state stays at loaded=0 after swipe-without-song' },
   )
-  // bias should still be 0 because main.ts guards swipe handling on song.lines being non-empty.
   check('swipe with no song is a no-op', afterSwipe.message.includes('bias=0'), afterSwipe.message)
-  await screenshot('04-after-swipe')
-
-  // ─── v0.4.0 contextual menu (simulator 0.9+) ─────────────────────────
-  // context_menu opens the SDK menu, down moves focus, click fires
-  // menuItemClickEvent for the focused item and closes the menu. The
-  // offset items work with no song loaded, so they are the ones a
-  // network-free run can assert on.
-  const menuPick = async (index) => {
-    await input('context_menu')
-    await new Promise(r => setTimeout(r, 400))
-    for (let i = 0; i < index; i += 1) await input('down')
-    await input('click')
-    await new Promise(r => setTimeout(r, 900))
-  }
 
   console.log('5. Menu "Lyrics earlier 500ms" moves the offset to -500')
   await menuPick(1)
-  const earlier = await waitForState(m => m.includes('offset=-500'), { label: 'offset -500', timeoutMs: 5_000 }).catch(() => null)
+  const earlier = await waitForState(m => /\boffset=-500\b/.test(m), { label: 'offset -500', timeoutMs: 5_000 }).catch(() => null)
   check('menu item 2 sets offset=-500', earlier !== null, earlier?.message ?? 'no offset=-500 tick')
-  await screenshot('05-menu-earlier')
 
   console.log('6. Menu "Lyrics later 500ms" brings the offset back to 0')
   await menuPick(2)
-  const later = await waitForState(m => m.includes('offset=0 ') || m.endsWith('offset=0'), { label: 'offset 0', timeoutMs: 5_000 }).catch(() => null)
+  const later = await waitForState(m => /\boffset=0\b/.test(m), { label: 'offset 0', timeoutMs: 5_000 }).catch(() => null)
   check('menu item 3 returns offset to 0', later !== null, later?.message ?? 'no offset=0 tick')
 
   console.log('7. Menu "Restart song" with no song loaded is a no-op and the loop keeps ticking')
@@ -176,21 +176,225 @@ async function main() {
   const afterRestart = await waitForState(m => m.includes('loaded=0'), { label: 'still idle after restart', timeoutMs: 5_000 }).catch(() => null)
   check('menu item 1 without a song leaves the app idle and alive', afterRestart !== null && afterRestart.message.includes('playing=0'), afterRestart?.message ?? 'no tick')
 
-  // Last on purpose: the simulator honours shutDownPageContainer, so after
-  // this double-tap every further input is dropped ("no active event
-  // container" in the simulator log).
   console.log('8. Glasses double-tap with no song — exits the page, loop keeps ticking')
   await input('double_click')
-  // double_click without source info → onDoubleTap routes to even.exitApp()
-  // which the simulator handles gracefully (no real exit). We just confirm
-  // the app isn't dead — i.e. another state tick fires.
   const stillTicking = await waitForState(
     m => m.includes('[lyricsglow:state]'),
     { label: 'state still ticking after double_click', timeoutMs: 3_000 },
   ).catch(() => null)
   check('app survives double-tap (no crash)', stillTicking !== null, stillTicking?.message ?? 'no further state tick')
-  await screenshot('08-after-double-tap')
+}
 
+async function runKaraoke() {
+  console.log('Scenario: karaoke (manual load of a synced fixture)')
+  await bootLatch()
+  await waitForLog('[lyricsglow:load] status=ok', { label: 'synced song loaded', timeoutMs: 10_000 })
+  const loaded = await waitForState(m => m.includes('loaded=1') && m.includes('plain=0'), { label: 'synced song on glasses' })
+  check('synced song loads', loaded.message.includes('track=Synced%20Song') || loaded.message.includes('track=Synced'), loaded.message)
+  if (parseState(loaded.message).offset !== '0') {
+    // Persisted offset from a previous simulator session would skew line asserts.
+    for (let i = 0; i < 8 && parseState(await latestState()).offset !== '0'; i += 1) {
+      const off = Number(parseState(await latestState()).offset)
+      await menuPick(off < 0 ? 2 : 1)
+    }
+  }
+
+  console.log('Play starts the clock and lyric lines advance')
+  await input('click')
+  const playing = await waitForState(m => m.includes('playing=1') && m.includes('loaded=1'), { label: 'playing after tap' })
+  check('tap starts playback', playing.message.includes('playing=1'), playing.message)
+  const advanced = await waitForState(m => {
+    const s = parseState(m)
+    return s.playing === '1' && Number(s.line) >= 2
+  }, { label: 'line advanced to >=2', timeoutMs: 8_000 })
+  check('lyric lines advance on time', Number(parseState(advanced.message).line) >= 2, advanced.message)
+
+  console.log('Pause freezes the line; resume continues')
+  await input('click')
+  const paused = await waitForState(m => m.includes('playing=0') && m.includes('loaded=1'), { label: 'paused' })
+  const pausedLine = parseState(paused.message).line
+  await new Promise(r => setTimeout(r, 1_500))
+  const stillPaused = parseState(await latestState())
+  check('pause stops playback', stillPaused.playing === '0' && stillPaused.line === pausedLine, `line=${stillPaused.line} playing=${stillPaused.playing}`)
+  await input('click')
+  const resumed = await waitForState(m => m.includes('playing=1'), { label: 'resumed' })
+  check('resume continues playback', resumed.message.includes('playing=1'), resumed.message)
+
+  console.log('Swipe bias and Center on clock')
+  await input('click') // pause so bias is easy to observe
+  await waitForState(m => m.includes('playing=0'), { label: 'paused for swipe' })
+  await input('down')
+  const biased = await waitForState(m => m.includes('bias=1'), { label: 'swipe down bias +1' })
+  check('swipe down adds +1 line bias', biased.message.includes('bias=1'), biased.message)
+  await input('up')
+  const unbiased = await waitForState(m => m.includes('bias=0'), { label: 'swipe up clears bias' })
+  check('swipe up returns bias to 0', unbiased.message.includes('bias=0'), unbiased.message)
+  await input('down')
+  await waitForState(m => m.includes('bias=1'), { label: 'bias before center' })
+  await menuPick(3) // Center on clock
+  const centered = await waitForState(m => m.includes('bias=0') && m.includes('loaded=1'), { label: 'center clears bias' })
+  check('menu Center on clock clears bias', centered.message.includes('bias=0'), centered.message)
+
+  console.log('Offset direction: Lyrics earlier advances the displayed line while paused')
+  // Park near t≈0 by restarting, then apply -1000ms so the clock looks ahead to line 1.
+  await menuPick(0) // Restart song
+  await waitForState(m => {
+    const s = parseState(m)
+    return s.loaded === '1' && Number(s.t) < 400 && Number(s.line) <= 0
+  }, { label: 'restart near t=0', timeoutMs: 5_000 })
+  await menuPick(1) // earlier 500
+  await menuPick(1) // earlier 500 more → -1000
+  const earlierLine = await waitForState(m => {
+    const s = parseState(m)
+    return s.offset === '-1000' && Number(s.line) >= 1
+  }, { label: 'negative offset shows a later lyric line', timeoutMs: 6_000 }).catch(() => null)
+  check('Lyrics earlier makes a later line appear (offset sign)', earlierLine !== null, earlierLine?.message ?? await latestState())
+
+  await menuPick(2)
+  await menuPick(2)
+  const restored = await waitForState(m => /\boffset=0\b/.test(m), { label: 'offset restored' })
+  check('Lyrics later restores offset to 0', restored !== null, restored.message)
+
+  console.log('Restart song resets the clock')
+  await input('click')
+  await waitForState(m => m.includes('playing=1'), { label: 'playing before restart' })
+  await new Promise(r => setTimeout(r, 1_200))
+  await menuPick(0)
+  const restarted = await waitForState(m => {
+    const s = parseState(m)
+    return s.loaded === '1' && Number(s.t) < 800
+  }, { label: 'restart resets t', timeoutMs: 5_000 })
+  check('menu Restart song resets the clock', Number(parseState(restarted.message).t) < 800, restarted.message)
+
+  console.log('Re-sync with auto-detect off reports the requirement and keeps ticking')
+  await menuPick(4)
+  const afterResync = await waitForState(m => m.includes('loaded=1'), { label: 'still loaded after resync without autodetect' })
+  check('menu Re-sync without auto-detect leaves the song loaded', afterResync.message.includes('loaded=1'), afterResync.message)
+
+  console.log('End of song stays on the last line')
+  const beforeEnd = parseState(await latestState())
+  if (beforeEnd.playing !== '1') await input('click')
+  const last = await waitForState(m => {
+    const s = parseState(m)
+    return s.playing === '1' && Number(s.line) >= 6
+  }, { label: 'reached last line', timeoutMs: 12_000 })
+  check('end of song holds the last lyric line', Number(parseState(last.message).line) >= 6, last.message)
+}
+
+async function runPlain() {
+  console.log('Scenario: plain-only lyrics fallback')
+  await bootLatch()
+  await waitForLog('[lyricsglow:load] status=ok', { label: 'plain song loaded', timeoutMs: 10_000 })
+  const loaded = await waitForState(m => m.includes('loaded=1') && m.includes('plain=1'), { label: 'plain fallback' })
+  check('plain-only lyrics load without time-sync', loaded.message.includes('plain=1'), loaded.message)
+  await input('click')
+  const afterTap = await waitForState(m => m.includes('loaded=1') && m.includes('plain=1'), { label: 'plain still shown after tap' })
+  check('plain fallback stays loaded after tap', afterTap.message.includes('plain=1'), afterTap.message)
+}
+
+async function runMissing() {
+  console.log('Scenario: LRCLIB not-found')
+  await bootLatch()
+  const miss = await waitForLog('[lyricsglow:load] status=not-found', { label: 'not-found', timeoutMs: 10_000 }).catch(() => null)
+  check('manual load surfaces LRCLIB not-found', miss !== null, miss?.message ?? 'no not-found log')
+  const idle = await waitForState(m => m.includes('loaded=0'), { label: 'no song after miss' })
+  check('not-found does not leave a loaded song', idle.message.includes('loaded=0'), idle.message)
+}
+
+async function runError() {
+  console.log('Scenario: LRCLIB HTTP error')
+  await bootLatch()
+  const err = await waitForLog('[lyricsglow:load] status=http', { label: 'http error', timeoutMs: 10_000 }).catch(() => null)
+  check('manual load surfaces LRCLIB HTTP error', err !== null, err?.message ?? 'no http error log')
+  const idle = await waitForState(m => m.includes('loaded=0'), { label: 'no song after http error' })
+  check('HTTP error does not leave a loaded song', idle.message.includes('loaded=0'), idle.message)
+}
+
+async function runAutodetect() {
+  console.log('Scenario: auto-detect against mock now-playing + LRCLIB')
+  await bootLatch()
+  await mockControl({ resetCounts: true, playing: false, track: '', artist: '', positionMs: 0, missingResolved: false, forceError: false })
+
+  const idle = await waitForState(m => m.includes('loaded=0'), { label: 'idle before playback', timeoutMs: 8_000 })
+  check('auto-detect stays idle while nothing is playing', idle.message.includes('loaded=0'), idle.message)
+
+  console.log('Track change loads synced lyrics and starts playback')
+  await mockControl({ playing: true, artist: 'Fixture', track: 'Synced Song', positionMs: 0 })
+  await waitForLog('[lyricsglow:load] status=ok', { label: 'auto-loaded synced song', timeoutMs: 12_000 })
+  const loaded = await waitForState(m => m.includes('loaded=1') && m.includes('playing=1') && m.includes('plain=0'), { label: 'auto-detect loaded song', timeoutMs: 8_000 })
+  check('auto-detect loads the playing track', loaded.message.includes('loaded=1'), loaded.message)
+
+  console.log('Track change to a second song')
+  await mockControl({ playing: true, artist: 'Fixture', track: 'Next Song', positionMs: 0 })
+  const next = await waitForState(m => m.includes('track=Next%20Song') && m.includes('loaded=1'), { label: 'second track loaded', timeoutMs: 12_000 })
+  check('auto-detect follows a track change', next.message.includes('track=Next%20Song'), next.message)
+
+  console.log('Failed lookup on track change clears stale lyrics and does not spam LRCLIB')
+  await mockControl({ resetCounts: true, playing: true, artist: 'Fixture', track: 'Missing Song', positionMs: 0 })
+  const cleared = await waitForState(m => m.includes('loaded=0'), { label: 'stale lyrics cleared after miss', timeoutMs: 12_000 })
+  check('failed lookup clears the previous track lyrics', cleared.message.includes('loaded=0'), cleared.message)
+  const afterFail = await mockStats()
+  const missingKey = 'missing song|fixture'
+  const hitsAfterFail = afterFail.lrclibByTrack[missingKey] || 0
+  check('failed lookup hits LRCLIB once', hitsAfterFail === 1, `hits=${hitsAfterFail}`)
+  await new Promise(r => setTimeout(r, 4_000))
+  const duringCooldown = await mockStats()
+  const hitsDuring = duringCooldown.lrclibByTrack[missingKey] || 0
+  check('failed lookup is not retried on every poll', hitsDuring === 1, `hits=${hitsDuring}`)
+  const stillClear = parseState(await latestState())
+  check('stale lyrics stay cleared during retry cooldown', stillClear.loaded === '0', JSON.stringify(stillClear))
+
+  console.log('Retry after cooldown can succeed once LRCLIB recovers')
+  await mockControl({ missingResolved: true })
+  const retried = await waitForState(m => m.includes('loaded=1') && m.includes('track=Missing%20Song'), { label: 'retry succeeded', timeoutMs: 14_000 }).catch(() => null)
+  check('failed lookup retries after cooldown', retried !== null, retried?.message ?? await latestState())
+
+  console.log('Player pause pauses the karaoke clock')
+  await mockControl({ playing: false })
+  const paused = await waitForState(m => m.includes('playing=0') && m.includes('loaded=1'), { label: 'player pause', timeoutMs: 8_000 })
+  check('player pause pauses karaoke', paused.message.includes('playing=0'), paused.message)
+
+  console.log('Resume + drift correction (>2s)')
+  await mockControl({ playing: true, artist: 'Fixture', track: 'Missing Song', positionMs: 500 })
+  await waitForState(m => m.includes('playing=1') && m.includes('loaded=1'), { label: 'resumed after pause', timeoutMs: 10_000 })
+  const beforeDrift = parseState(await latestState())
+  const jumpTo = Number(beforeDrift.t || 0) + 5_000
+  await mockControl({ positionMs: jumpTo })
+  const afterDrift = await waitForState(m => {
+    const s = parseState(m)
+    return s.loaded === '1' && Number(s.t) >= jumpTo - 800
+  }, { label: 'clock jumped forward after drift', timeoutMs: 8_000 }).catch(() => null)
+  check('drift >2s re-anchors the clock', afterDrift !== null, afterDrift?.message ?? await latestState())
+  check('re-anchor moves displayed time toward the player', afterDrift !== null && Number(parseState(afterDrift.message).t) >= Number(beforeDrift.t || 0) + 3_000, afterDrift?.message ?? await latestState())
+
+  console.log('Re-sync to player reloads from the mock position')
+  await mockControl({ positionMs: 1_000 })
+  await menuPick(4)
+  const resynced = await waitForState(m => m.includes('loaded=1'), { label: 'still loaded after resync', timeoutMs: 10_000 })
+  check('menu Re-sync with auto-detect keeps a song loaded', resynced.message.includes('loaded=1'), resynced.message)
+
+  console.log('End of song holds the last line')
+  await mockControl({ playing: true, artist: 'Fixture', track: 'Synced Song', positionMs: 0 })
+  await waitForState(m => m.includes('track=Synced%20Song') && m.includes('loaded=1'), { label: 'back to synced song', timeoutMs: 12_000 })
+  const end = await waitForState(m => Number(parseState(m).line) >= 6, { label: 'last line', timeoutMs: 12_000 })
+  check('auto-detect end of song holds the last line', Number(parseState(end.message).line) >= 6, end.message)
+}
+
+async function main() {
+  console.log('Lyrics Glow regression test')
+  console.log(`  simulator: ${SIM_BASE}`)
+  console.log(`  scenario:  ${SCENARIO}`)
+  console.log()
+
+  await ping()
+
+  if (SCENARIO === 'smoke') await runSmoke()
+  else if (SCENARIO === 'karaoke') await runKaraoke()
+  else if (SCENARIO === 'plain') await runPlain()
+  else if (SCENARIO === 'missing') await runMissing()
+  else if (SCENARIO === 'error') await runError()
+  else if (SCENARIO === 'autodetect') await runAutodetect()
+  else throw new Error(`unknown scenario ${SCENARIO}`)
 
   console.log()
   console.log(`Result: ${pass} passed, ${fail} failed`)

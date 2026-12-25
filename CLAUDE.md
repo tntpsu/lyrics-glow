@@ -15,9 +15,9 @@ npm run dev                   # Vite (port set in vite.config.ts)
 npm run build                 # tsc + vite build → dist/
 npm run pack                  # lint-app-json + evenhub pack → lyrics-glow.ehpk
 npm run deploy                # build + pack
-npm test                      # vitest (54 tests)
+npm test                      # vitest (69 tests)
 npm run sim                   # simulator on :9898 (launched by path; npx evenhub-simulator 404s)
-npm run test:e2e              # simulator regression (8 checks), needs dev + sim running
+npm run test:e2e              # mock-backed simulator regression (40 checks)
 npx evenhub upload lyrics-glow.ehpk -m "<changelog>"   # CLI 0.2.0; one-time `evenhub login` from a real Terminal
 npm run test:backends         # live integration tests against LRCLIB + phils-bridge
 npx evenhub qr --url http://<lan-ip>:<port>

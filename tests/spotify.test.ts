@@ -14,11 +14,13 @@ import {
   generateCodeVerifier,
   readAuthCodeFromUrl,
   refreshTokens,
+  SPOTIFY_FETCH_TIMEOUT_MS,
 } from '../src/spotify'
 
 const ORIGINAL_FETCH = globalThis.fetch
 afterEach(() => {
   globalThis.fetch = ORIGINAL_FETCH
+  vi.useRealTimers()
   vi.restoreAllMocks()
 })
 
@@ -160,6 +162,21 @@ describe('fetchCurrentlyPlaying', () => {
       expect(r.track.source).toBe('Spotify')
       expect(r.track.positionMs).toBe(12345)
     }
+  })
+
+  it('aborts a hung currently-playing request after the timeout', async () => {
+    vi.useFakeTimers()
+    globalThis.fetch = vi.fn((_url: string, init?: RequestInit) => new Promise((_resolve, reject) => {
+      init?.signal?.addEventListener('abort', () => {
+        reject(Object.assign(new Error('Aborted'), { name: 'AbortError' }))
+      })
+    })) as unknown as typeof fetch
+    const pending = fetchCurrentlyPlaying('AT')
+    await vi.advanceTimersByTimeAsync(SPOTIFY_FETCH_TIMEOUT_MS)
+    const r = await pending
+    expect(r.ok).toBe(false)
+    if (!r.ok) expect(r.status).toBe('network')
+    vi.useRealTimers()
   })
 
   it('returns nothing-playing when item is null (Spotify connected but inactive)', async () => {

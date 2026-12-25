@@ -23,7 +23,12 @@ import {
   OFFSET_STEP_MS,
   stepOffset,
 } from './menu'
-import { fetchLyrics } from './lrclib'
+import { fetchLyrics, setLrclibBase } from './lrclib'
+import {
+  canEnableAutoDetect,
+  createPollGuard,
+  shouldAttemptLookup,
+} from './autodetect'
 
 // Phone-side fetch debug log — captures every LRCLIB call so the user
 // can see what the API is returning when something doesn't work. Same
@@ -71,7 +76,7 @@ function escapeHtml(s: string): string {
   return s.replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!)
 }
 setLyricsLogger(pushFetchLog)
-import { lineWindow, parseLrc, pickLineIndex, type LrcLine } from './lrc'
+import { lineWindow, lyricClockMs, parseLrc, pickLineIndex, type LrcLine } from './lrc'
 import { fetchNowPlaying, trackKey, type NowPlayingTrack } from './now-playing'
 import {
   buildAuthorizeUrl,
@@ -134,7 +139,10 @@ let lastRenderedKey = '' // dedupe identical paints (line index + bias + paused)
 let bridgeUrl = ''
 let autoDetectOn = false
 let nowPlayingTimer: ReturnType<typeof setInterval> | null = null
-let lastTrackKey = '' // detect track changes between polls
+let lastTrackKey = '' // last track whose lyrics loaded successfully
+let failedLookupKey = ''
+let failedLookupAtMs = 0
+const pollGuard = createPollGuard()
 let autoDetectStatus = '' // last status line for the phone-side UI
 
 // Spotify state (v0.3.0) — when present, prefer over phils-bridge so the
@@ -334,8 +342,8 @@ function renderGlassesText(): string {
     return lines.join('\n')
   }
 
-  // Time-synced karaoke window.
-  const t = nowTrackMs() + offsetMs
+  // Time-synced karaoke window. Negative offset looks ahead so lyrics show earlier.
+  const t = lyricClockMs(nowTrackMs(), offsetMs)
   const baseIdx = pickLineIndex(song.lines, t)
   const idx = Math.max(-1, Math.min(song.lines.length - 1, baseIdx + manualLineBias))
   const window = lineWindow(song.lines, idx, 1, 2)
@@ -361,13 +369,15 @@ function renderGlassesText(): string {
 }
 
 async function paint(): Promise<void> {
-  const t = nowTrackMs() + offsetMs
+  const t = lyricClockMs(nowTrackMs(), offsetMs)
   const idxBase = song ? pickLineIndex(song.lines, t) : -2
+  const plain = song && song.lines.length === 0 ? 1 : 0
+  const trackSlug = song ? encodeURIComponent(song.track) : ''
   // State log fires every tick so the regression harness can latch on at any
   // moment. The render-side dedupe (`lastRenderedKey`) prevents redundant BLE
   // writes when the visible content hasn't changed.
   // eslint-disable-next-line no-console
-  console.log(`[lyricsglow:state] line=${idxBase} bias=${manualLineBias} playing=${isPlaying ? 1 : 0} loaded=${song ? 1 : 0} offset=${offsetMs}`)
+  console.log(`[lyricsglow:state] line=${idxBase} bias=${manualLineBias} playing=${isPlaying ? 1 : 0} loaded=${song ? 1 : 0} offset=${offsetMs} t=${Math.round(t)} plain=${plain} track=${trackSlug}`)
   const text = renderGlassesText()
   const key = `${text}`
   if (key === lastRenderedKey) return
@@ -454,6 +464,8 @@ async function loadFromInputs(): Promise<void> {
     } else {
       status.textContent = `LRCLIB error: ${r.detail ?? 'unknown'}`
     }
+    // eslint-disable-next-line no-console
+    console.log(`[lyricsglow:load] status=${r.status}`)
     return
   }
   await setLastSong(artist, track)
@@ -476,6 +488,8 @@ async function loadFromInputs(): Promise<void> {
   } else {
     status.textContent = `Loaded ${lrcLines.length} time-synced lines. Tap glasses (or Play) to start.`
   }
+  // eslint-disable-next-line no-console
+  console.log(`[lyricsglow:load] status=ok lines=${lrcLines.length} plain=${lrcLines.length === 0 ? 1 : 0}`)
   await paint()
 }
 
@@ -498,7 +512,21 @@ offsetSlider.addEventListener('input', () => {
 
 // --- auto-detect (v0.2.0) ---
 
-async function loadFromTrack(artist: string, track: string, anchorPositionMs: number): Promise<void> {
+function clearLoadedSong(reason: string): void {
+  song = null
+  isPlaying = false
+  pausedAtMs = 0
+  startedAtMs = Date.now()
+  manualLineBias = 0
+  playBtn.disabled = true
+  resetBtn.disabled = true
+  playBtn.textContent = '▶ Play'
+  status.textContent = reason
+  lastRenderedKey = ''
+  void paint()
+}
+
+async function loadFromTrack(artist: string, track: string, anchorPositionMs: number): Promise<boolean> {
   // Mirror loadFromInputs but with a known starting position so the karaoke
   // clock anchors to where playback actually is, not where it began.
   const result = await fetchLyrics({ artistName: artist, trackName: track })
@@ -509,7 +537,12 @@ async function loadFromTrack(artist: string, track: string, anchorPositionMs: nu
         ? `No LRCLIB match for ${track} — ${artist}`
         : `Lookup failed: ${r.detail ?? r.status}`
     autoStatus.textContent = autoDetectStatus
-    return
+    // Drop the previous track's lyrics so they don't keep scrolling as if
+    // they belonged to the new song.
+    clearLoadedSong(autoDetectStatus)
+    // eslint-disable-next-line no-console
+    console.log(`[lyricsglow:load] status=${r.status} auto=1`)
+    return false
   }
   await setLastSong(artist, track)
   const lrcLines = result.track.syncedLyrics ? parseLrc(result.track.syncedLyrics) : []
@@ -533,92 +566,122 @@ async function loadFromTrack(artist: string, track: string, anchorPositionMs: nu
     lrcLines.length > 0 ? '' : ' (plain only)'
   }`
   autoStatus.textContent = autoDetectStatus
+  // eslint-disable-next-line no-console
+  console.log(`[lyricsglow:load] status=ok lines=${lrcLines.length} plain=${lrcLines.length === 0 ? 1 : 0} auto=1`)
   await paint()
+  return true
 }
 
 async function pollNowPlaying(): Promise<void> {
   if (!autoDetectOn) return
-  // Try Spotify first when connected — works regardless of where the
-  // user is playing (phone, desktop, speakers). Fall back to phils-bridge
-  // when Spotify isn't connected or returns nothing-playing.
-  let t: NowPlayingTrack | null = null
-  let sourceLabel = ''
+  const seq = pollGuard.tryBegin()
+  if (seq === null) return
+  try {
+    // Try Spotify first when connected — works regardless of where the
+    // user is playing (phone, desktop, speakers). Fall back to phils-bridge
+    // when Spotify isn't connected or returns nothing-playing.
+    let t: NowPlayingTrack | null = null
+    let sourceLabel = ''
 
-  if (spotifyTokens && spotifyClientId) {
-    const sp = await fetchCurrentlyPlayingWithRefresh(
-      spotifyTokens,
-      spotifyClientId,
-      async next => { spotifyTokens = next; await setSpotifyTokens(next) },
-    )
-    if (sp.ok) {
-      t = sp.track
-      sourceLabel = 'Spotify'
-    } else if (sp.status === 'unauthorized') {
-      autoDetectStatus = 'Spotify auth expired — reconnect'
-      autoStatus.textContent = autoDetectStatus
-      return
-    } else if (sp.status !== 'nothing-playing') {
-      // Network or http error — note it, then try the bridge below as
-      // a fallback if configured.
-      autoDetectStatus = `Spotify: ${sp.status}${sp.detail ? ` (${sp.detail})` : ''}`
-    }
-  }
-
-  if (!t && bridgeUrl) {
-    const result = await fetchNowPlaying(bridgeUrl)
-    if (result.ok === false) {
-      autoDetectStatus = `Bridge: ${result.status}${result.detail ? ` (${result.detail})` : ''}`
-      autoStatus.textContent = autoDetectStatus
-      return
-    }
-    t = result.track
-    sourceLabel = 'Bridge'
-  }
-
-  if (!t) {
-    autoDetectStatus = 'Idle — connect Spotify or set a bridge URL'
-    autoStatus.textContent = autoDetectStatus
-    return
-  }
-
-  // Normalize the rest of the function path: previously this was wrapped
-  // in an `if (result.ok === false)` early return — keeping the same
-  // semantics but now `t` carries the unified track data regardless of
-  // source.
-  void sourceLabel
-  if (!t.playing) {
-    if (isPlaying) {
-      // Mac stopped → pause our karaoke clock so it stops moving.
-      setPlaying(false)
-    }
-    autoDetectStatus = 'Mac idle — nothing playing'
-    autoStatus.textContent = autoDetectStatus
-    lastTrackKey = ''
-    return
-  }
-  const key = trackKey(t)
-  if (key && key !== lastTrackKey) {
-    // Track change — fetch fresh lyrics and anchor to the bridge-reported
-    // position. Use 0 as anchor when position isn't available so we at
-    // least start from the top.
-    lastTrackKey = key
-    await loadFromTrack(t.artist ?? '', t.track ?? '', t.positionMs ?? 0)
-    return
-  }
-  // Same track — drift correction. If our clock has drifted more than 2s
-  // from the bridge's reported position, re-anchor.
-  if (t.positionMs !== null && t.positionMs !== undefined && song) {
-    const ourPos = isPlaying ? Date.now() - startedAtMs : pausedAtMs
-    if (Math.abs(ourPos - t.positionMs) > 2_000) {
-      pausedAtMs = t.positionMs
-      startedAtMs = Date.now() - t.positionMs
-      if (!isPlaying) {
-        isPlaying = true
-        playBtn.textContent = '❙❙ Pause'
+    if (spotifyTokens && spotifyClientId) {
+      const sp = await fetchCurrentlyPlayingWithRefresh(
+        spotifyTokens,
+        spotifyClientId,
+        async next => { spotifyTokens = next; await setSpotifyTokens(next) },
+      )
+      if (!pollGuard.isCurrent(seq) || !autoDetectOn) return
+      if (sp.ok) {
+        t = sp.track
+        sourceLabel = 'Spotify'
+      } else if (sp.status === 'unauthorized') {
+        autoDetectStatus = 'Spotify auth expired — reconnect'
+        autoStatus.textContent = autoDetectStatus
+        return
+      } else if (sp.status !== 'nothing-playing') {
+        // Network or http error — note it, then try the bridge below as
+        // a fallback if configured.
+        autoDetectStatus = `Spotify: ${sp.status}${sp.detail ? ` (${sp.detail})` : ''}`
       }
-      autoDetectStatus = `Re-anchored to ${Math.round(t.positionMs / 1000)}s`
-      autoStatus.textContent = autoDetectStatus
     }
+
+    if (!t && bridgeUrl) {
+      const result = await fetchNowPlaying(bridgeUrl)
+      if (!pollGuard.isCurrent(seq) || !autoDetectOn) return
+      if (result.ok === false) {
+        autoDetectStatus = `Bridge: ${result.status}${result.detail ? ` (${result.detail})` : ''}`
+        autoStatus.textContent = autoDetectStatus
+        return
+      }
+      t = result.track
+      sourceLabel = 'Bridge'
+    }
+
+    if (!pollGuard.isCurrent(seq) || !autoDetectOn) return
+
+    if (!t) {
+      autoDetectStatus = 'Idle — connect Spotify or set a bridge URL'
+      autoStatus.textContent = autoDetectStatus
+      return
+    }
+
+    // Normalize the rest of the function path: previously this was wrapped
+    // in an `if (result.ok === false)` early return — keeping the same
+    // semantics but now `t` carries the unified track data regardless of
+    // source.
+    void sourceLabel
+    if (!t.playing) {
+      if (isPlaying) {
+        // Player stopped → pause our karaoke clock so it stops moving.
+        setPlaying(false)
+      }
+      autoDetectStatus = 'Idle — nothing playing'
+      autoStatus.textContent = autoDetectStatus
+      lastTrackKey = ''
+      return
+    }
+    const key = trackKey(t)
+    if (shouldAttemptLookup(key, lastTrackKey, failedLookupKey, failedLookupAtMs, Date.now())) {
+      // Track change — fetch fresh lyrics and anchor to the reported
+      // position. Only record lastTrackKey after a successful load so a
+      // failed lookup can retry after LOOKUP_RETRY_MS.
+      const loaded = await loadFromTrack(t.artist ?? '', t.track ?? '', t.positionMs ?? 0)
+      if (!pollGuard.isCurrent(seq) || !autoDetectOn) return
+      if (loaded) {
+        lastTrackKey = key
+        failedLookupKey = ''
+        failedLookupAtMs = 0
+      } else {
+        lastTrackKey = ''
+        failedLookupKey = key
+        failedLookupAtMs = Date.now()
+      }
+      return
+    }
+    if (key && key === failedLookupKey && !song) {
+      // Still cooling down after a failed lookup — keep the error visible
+      // and do not resume the previous track's lyrics.
+      autoStatus.textContent = autoDetectStatus
+      return
+    }
+    // Same track — drift correction. If our clock has drifted more than 2s
+    // from the reported position, re-anchor.
+    if (t.positionMs !== null && t.positionMs !== undefined && song) {
+      const ourPos = isPlaying ? Date.now() - startedAtMs : pausedAtMs
+      if (Math.abs(ourPos - t.positionMs) > 2_000) {
+        pausedAtMs = t.positionMs
+        startedAtMs = Date.now() - t.positionMs
+        if (!isPlaying) {
+          isPlaying = true
+          playBtn.textContent = '❙❙ Pause'
+        }
+        autoDetectStatus = `Re-anchored to ${Math.round(t.positionMs / 1000)}s`
+        autoStatus.textContent = autoDetectStatus
+        // eslint-disable-next-line no-console
+        console.log(`[lyricsglow:autodetect] reanchor pos=${Math.round(t.positionMs)}`)
+      }
+    }
+  } finally {
+    pollGuard.end(seq)
   }
 }
 
@@ -633,7 +696,10 @@ function stopAutoDetect(): void {
     clearInterval(nowPlayingTimer)
     nowPlayingTimer = null
   }
+  pollGuard.invalidate()
   lastTrackKey = ''
+  failedLookupKey = ''
+  failedLookupAtMs = 0
   autoDetectStatus = 'Auto-detect off'
   autoStatus.textContent = autoDetectStatus
 }
@@ -648,16 +714,18 @@ bridgeUrlInput.addEventListener('change', () => {
 })
 
 autoDetectInput.addEventListener('change', () => {
-  autoDetectOn = autoDetectInput.checked
+  const wantOn = autoDetectInput.checked
+  if (wantOn && !canEnableAutoDetect(Boolean(spotifyTokens), bridgeUrl)) {
+    autoDetectInput.checked = false
+    autoDetectOn = false
+    void setAutoDetect(false)
+    autoDetectStatus = 'Connect Spotify or set a bridge URL first.'
+    autoStatus.textContent = autoDetectStatus
+    return
+  }
+  autoDetectOn = wantOn
   void setAutoDetect(autoDetectOn)
   if (autoDetectOn) {
-    if (!bridgeUrl) {
-      autoDetectStatus = 'Set the bridge URL first.'
-      autoStatus.textContent = autoDetectStatus
-      autoDetectInput.checked = false
-      autoDetectOn = false
-      return
-    }
     startAutoDetect()
   } else {
     stopAutoDetect()
@@ -723,17 +791,38 @@ async function bootstrap(): Promise<void> {
 
   autoDetectOn = await getAutoDetect()
   autoDetectInput.checked = autoDetectOn
-  if (autoDetectOn && (spotifyTokens || bridgeUrl)) {
+
+  // Simulator / local e2e: query params can point LRCLIB + the bridge at a
+  // mock server and optionally auto-load or enable auto-detect. Gated to
+  // Vite DEV so a packaged build ignores them.
+  const e2e = import.meta.env.DEV ? new URLSearchParams(window.location.search) : null
+  if (e2e?.get('e2e') === '1') {
+    const lrclib = e2e.get('lrclib')
+    if (lrclib) setLrclibBase(lrclib)
+    const bridge = e2e.get('bridge')
+    if (bridge) {
+      bridgeUrl = bridge.trim()
+      bridgeUrlInput.value = bridgeUrl
+    }
+    if (e2e.get('autodetect') === '1' && canEnableAutoDetect(Boolean(spotifyTokens), bridgeUrl)) {
+      autoDetectOn = true
+      autoDetectInput.checked = true
+    }
+  }
+
+  if (autoDetectOn && canEnableAutoDetect(Boolean(spotifyTokens), bridgeUrl)) {
     startAutoDetect()
   } else if (autoDetectOn) {
     autoDetectOn = false
     autoDetectInput.checked = false
+    void setAutoDetect(false)
     autoStatus.textContent = 'Connect Spotify or set a bridge URL to enable auto-detect.'
   }
 
   if (!even) {
     status.textContent = 'Running outside the Even runtime — browser preview only.'
     await paint()
+    await maybeE2eAutoload(e2e)
     return
   }
 
@@ -749,6 +838,14 @@ async function bootstrap(): Promise<void> {
   if (!renderTimer) renderTimer = setInterval(() => void paint(), RENDER_TICK_MS)
 
   await paint()
+  await maybeE2eAutoload(e2e)
+}
+
+async function maybeE2eAutoload(e2e: URLSearchParams | null): Promise<void> {
+  if (!e2e || e2e.get('e2e') !== '1' || e2e.get('autoload') !== '1') return
+  artistInput.value = e2e.get('artist') ?? ''
+  trackInput.value = e2e.get('track') ?? ''
+  await loadFromInputs()
 }
 
 void bootstrap().catch(err => {

@@ -16,6 +16,15 @@ jobs:
           node-version: '22'
           cache: npm
       - run: npm ci
-      - run: npm test
+      - name: typecheck and build
+        run: npm run build
+      - name: unit tests
+        run: npm test
       - name: app.json lint
         run: node scripts/lint-app-json.mjs
+      - name: simulator system libraries
+        run: |
+          sudo apt-get update
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y libwebkit2gtk-4.1-0 libjavascriptcoregtk-4.1-0 xvfb
+      - name: simulator regression
+        run: xvfb-run -a npm run test:e2e

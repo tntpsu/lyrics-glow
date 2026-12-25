@@ -18,6 +18,21 @@ const AUTH_BASE = 'https://accounts.spotify.com/authorize'
 const TOKEN_BASE = 'https://accounts.spotify.com/api/token'
 const API_BASE = 'https://api.spotify.com/v1'
 const SCOPE = 'user-read-currently-playing user-read-playback-state'
+export const SPOTIFY_FETCH_TIMEOUT_MS = 8_000
+
+async function fetchWithTimeout(
+  input: string,
+  init: RequestInit = {},
+  timeoutMs: number = SPOTIFY_FETCH_TIMEOUT_MS,
+): Promise<Response> {
+  const ctrl = new AbortController()
+  const timer = setTimeout(() => ctrl.abort(), timeoutMs)
+  try {
+    return await fetch(input, { ...init, signal: ctrl.signal })
+  } finally {
+    clearTimeout(timer)
+  }
+}
 
 export interface SpotifyTokens {
   accessToken: string
@@ -109,7 +124,7 @@ export async function exchangeCodeForTokens(
     client_id: clientId,
     code_verifier: verifier,
   })
-  const resp = await fetch(TOKEN_BASE, {
+  const resp = await fetchWithTimeout(TOKEN_BASE, {
     method: 'POST',
     headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
     body,
@@ -135,7 +150,7 @@ export async function refreshTokens(
     refresh_token: refreshToken,
     client_id: clientId,
   })
-  const resp = await fetch(TOKEN_BASE, {
+  const resp = await fetchWithTimeout(TOKEN_BASE, {
     method: 'POST',
     headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
     body,
@@ -174,7 +189,7 @@ export type SpotifyResult =
 export async function fetchCurrentlyPlaying(accessToken: string): Promise<SpotifyResult> {
   if (!accessToken) return { ok: false, status: 'unconfigured' }
   try {
-    const resp = await fetch(`${API_BASE}/me/player/currently-playing`, {
+    const resp = await fetchWithTimeout(`${API_BASE}/me/player/currently-playing`, {
       headers: { Authorization: `Bearer ${accessToken}` },
     })
     if (resp.status === 204) return { ok: false, status: 'nothing-playing' }

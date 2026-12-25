@@ -61,10 +61,10 @@ npm run dev          # Vite dev server on :5177 (host 0.0.0.0 for LAN)
 npm run build        # tsc + vite build → dist/
 npm run pack         # evenhub pack → lyrics-glow.ehpk
 npm run deploy       # build + pack
-npm test             # Vitest unit tests (54 passing)
+npm test             # Vitest unit tests (69 passing)
 npm run test:watch   # Vitest watch mode
 npm run sim          # simulator on :9898 against the dev server
-npm run test:e2e     # Simulator-driven smoke test (8 passing; needs dev + sim running)
+npm run test:e2e     # Mock-backed simulator suite (40 passing; starts mock + Vite + sim)
 npx evenhub upload lyrics-glow.ehpk -m "<changelog>"   # CLI 0.2.0, after a one-time evenhub login from a real Terminal
 ```
 
@@ -90,7 +90,9 @@ npm run dev & npm run sim
 | `src/storage.ts` | Native `setLocalStorage` wrapper for last song + offset memory |
 | `tests/lrc.test.ts` | 17 vitest cases — parser edge cases + line-picker correctness |
 | `tests/lrclib.test.ts` | 6 vitest cases (fetch-mocked) — request shape + error mapping |
-| `scripts/regression.mjs` | Simulator-driven smoke test (boot, ticks, gesture safety) |
+| `scripts/regression.mjs` | Simulator scenarios (smoke, karaoke, plain/error lyrics, auto-detect) |
+| `scripts/mock-backends.mjs` | Local LRCLIB + now-playing mock used by `npm run test:e2e` |
+| `scripts/run-e2e.mjs` | Boots mock, Vite, and the simulator, then runs every e2e scenario |
 
 ## Why no Python bridge in v0.1.0?
 

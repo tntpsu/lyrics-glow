@@ -29,8 +29,20 @@ export interface LrclibQuery {
   duration?: number
 }
 
-const BASE = 'https://lrclib.net'
+const DEFAULT_BASE = 'https://lrclib.net'
 const FETCH_TIMEOUT_MS = 8_000
+
+let base = DEFAULT_BASE
+
+/** Override the LRCLIB origin. Used by the simulator e2e mock; production stays on lrclib.net. */
+export function setLrclibBase(url: string): void {
+  const trimmed = url.trim().replace(/\/$/, '')
+  base = trimmed || DEFAULT_BASE
+}
+
+export function getLrclibBase(): string {
+  return base
+}
 
 // v0.2.1: fetch-log hook so the phone-side debug panel can show every
 // LRCLIB call's URL, status, latency, and any error. Same pattern as
@@ -66,7 +78,7 @@ export async function fetchLyrics(query: LrclibQuery): Promise<LrclibResult> {
 
   const ctrl = new AbortController()
   const timer = setTimeout(() => ctrl.abort(), FETCH_TIMEOUT_MS)
-  const url = `${BASE}/api/get?${params.toString()}`
+  const url = `${base}/api/get?${params.toString()}`
   const startedAt = Date.now()
   try {
     const resp = await fetch(url, {
