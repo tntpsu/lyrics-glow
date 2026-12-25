@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## What this is
 
-**Lyrics Glow** — synced lyrics overlay for Even Realities G2 smart glasses. Manual mode is the zero-setup default: paste artist + title, fetch synced LRC lyrics from [LRCLIB](https://lrclib.net/), and render a karaoke-style line-by-line follow on the glasses display. Optional Spotify auto-detect (PKCE) follows the currently playing track on any device.
+**Lyrics Glow** — synced lyrics overlay for Even Realities G2 smart glasses. Manual mode is the zero-setup default: search for a song or paste artist + title, fetch synced LRC lyrics from [LRCLIB](https://lrclib.net/), and render a karaoke-style line-by-line follow on the glasses display. Optional Spotify auto-detect (PKCE) follows the currently playing track on any device.
 
 One of four Even-glasses-app repos at `~/Documents/{Cue,Pulse,Glance,lyrics-glow}`.
 
@@ -15,9 +15,9 @@ npm run dev                   # Vite (port set in vite.config.ts)
 npm run build                 # tsc + vite build → dist/
 npm run pack                  # lint-app-json + evenhub pack → lyrics-glow.ehpk
 npm run deploy                # build + pack
-npm test                      # vitest (73 tests)
+npm test                      # vitest (83 tests)
 npm run sim                   # simulator on :9898 (launched by path; npx evenhub-simulator 404s)
-npm run test:e2e              # mock-backed simulator regression (51 checks)
+npm run test:e2e              # mock-backed simulator regression (70 checks)
 npx evenhub upload lyrics-glow.ehpk -m "<changelog>"   # CLI 0.2.0; one-time `evenhub login` from a real Terminal
 npm run test:backends         # live integration tests against LRCLIB
 npx evenhub qr --url http://<lan-ip>:<port>
@@ -25,7 +25,7 @@ npx evenhub qr --url http://<lan-ip>:<port>
 
 ## Architecture
 
-1. **Manual mode**: phone settings take artist + title, `src/lrclib.ts` looks up lyrics, and a local clock drives the karaoke window.
+1. **Manual mode**: phone settings search LRCLIB (`/api/search?q=`) or take artist + title, `src/lrclib.ts` looks up lyrics, and a local clock drives the karaoke window. Search taps load the lyrics already in the search payload.
 2. **Auto-detect** (optional): polls Spotify currently-playing every 3s after PKCE sign-in. On track change the app fetches LRCLIB lyrics (passing album/duration when Spotify reports them) and anchors the clock to the reported position.
 3. **LRC lookup** (`src/lrclib.ts`): hits `https://lrclib.net/api/get?artist_name=…&track_name=…`. On 404, falls back to `/api/search` and prefers a synced match. Public, no auth, free.
 4. **LRC parser** (`src/lrc.ts`): parses `[mm:ss.cc]` timestamps, builds an array of `{ts, line}`. Binary search by current playback position picks the line to display. Elapsed time clamps at track duration, or at the last lyric timestamp when duration is unknown.
@@ -33,7 +33,7 @@ npx evenhub qr --url http://<lan-ip>:<port>
 
 ## Conventions
 
-- **Manual mode** is the default. The user pastes artist + title, fetches LRC, then taps Play — Lyrics Glow runs its own playback timer (no real audio sync, just a constant-rate clock).
+- **Manual mode** is the default. The user searches for a song or pastes artist + title, fetches LRC, then taps Play — Lyrics Glow runs its own playback timer (no real audio sync, just a constant-rate clock).
 - **Auto-detect requires Spotify PKCE**. Without a connected Spotify session the checkbox stays off. There is no local Mac bridge in the public build.
 - **No-LRC fallback**: if LRCLIB has no synced version, the glasses show the first six plain (un-synced) lines as a static block. No auto-scroll.
 - **State markers**: `console.log('[lyricsglow:state] ...')` from `src/main.ts paint()` — used by `scripts/regression.mjs` and the shared `countStateLogs()` helper.

@@ -1,6 +1,6 @@
-# TESTS — coverage matrix (lyrics-glow v0.4.0)
+# TESTS — coverage matrix (lyrics-glow v0.4.2)
 
-Last updated: 2026-12-25 (bridge-free public build: manual LRCLIB + optional Spotify auto-detect).
+Last updated: 2026-12-25 (one-tap LRCLIB song search / autocomplete).
 
 Full taxonomy + discipline: `~/.claude/skills/coverage-matrix/SKILL.md`. Empty cells block the next ship. `/ship-app` blocks if this file has unfilled cells.
 
@@ -9,6 +9,7 @@ Full taxonomy + discipline: `~/.claude/skills/coverage-matrix/SKILL.md`. Empty c
 | Use case | Happy | No track playing | LRCLIB miss | Spotify unreachable | Drift > 2s | Track change |
 |---|---|---|---|---|---|---|
 | Manual paste track → fetch lyrics | e2e (mock LRCLIB) | manual:hw | e2e | n/a | n/a | n/a |
+| One-tap song search / autocomplete (`/api/search?q=`) | e2e + unit:lrclib | n/a | e2e (empty / 429 / timeout) | n/a | n/a | n/a |
 | `/api/search` fallback when `/api/get` 404s | e2e + unit:lrclib | n/a | e2e | n/a | n/a | n/a |
 | LRCLIB 429 / timeout messaging | e2e + unit:lrclib | n/a | n/a | n/a | n/a | n/a |
 | Auto-detect Spotify currently-playing | e2e (mock Spotify) | e2e | e2e | manual:hw | e2e | e2e |
@@ -30,8 +31,8 @@ Full taxonomy + discipline: `~/.claude/skills/coverage-matrix/SKILL.md`. Empty c
 ## By dimension (status)
 
 - **Static:** lint+tsc ✓, app-json validation ✓ (public HTTPS origins only; zero stale-IP warnings)
-- **Unit:** 73/73 tests passing (LRC parser + binary-search line picker + offset clock + end-of-song clamp + auto-detect helpers + LRCLIB search/429/timeout + Spotify timeout + menu + SDK floor + legacy storage cleanup)
-- **E2E:** `npm run test:e2e` boots a local mock LRCLIB/Spotify server, Vite, and the simulator, then runs smoke + karaoke + plain + not-found + HTTP error + search fallback + 429 + timeout + Spotify auto-detect (51/51). The double-tap exit runs last in the smoke scenario: simulator 0.9.5 honours `shutDownPageContainer`, so every input after it is dropped.
+- **Unit:** 83/83 tests passing (LRC parser + binary-search line picker + offset clock + end-of-song clamp + auto-detect helpers + LRCLIB search/429/timeout + song-search query/filter/stale-request/direct-load + Spotify timeout + menu + SDK floor + legacy storage cleanup)
+- **E2E:** `npm run test:e2e` boots a local mock LRCLIB/Spotify server, Vite, and the simulator, then runs smoke + karaoke + plain + not-found + HTTP error + search fallback + 429 + timeout + one-tap song search + empty/429/timeout search + Spotify auto-detect (70/70). The double-tap exit runs last in the smoke scenario: simulator 0.9.5 honours `shutDownPageContainer`, so every input after it is dropped.
 - **Backend integration:** `scripts/test-backends.mjs` — LRCLIB live fetch
 - **Performance:** 250ms re-render cadence (faster than dashboard's 10s heartbeat) — verified by hand
 - **Security:** Spotify PKCE tokens in Even Hub storage; no secrets in source ✓
