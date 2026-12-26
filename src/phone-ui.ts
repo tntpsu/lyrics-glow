@@ -32,6 +32,11 @@ export function playbackControlState(songLoaded: boolean): PlaybackControlState 
   }
 }
 
+/** Phone status line: empty-state copy until any load path (search, manual, Spotify) succeeds. */
+export function playbackStatusHint(songLoaded: boolean, loadedStatus: string): string {
+  return songLoaded ? loadedStatus : EMPTY_PLAYBACK_HINT
+}
+
 export function loadLyricsHint(artist: string, track: string): string | null {
   if (artist.trim() && track.trim()) return null
   return EMPTY_LOAD_HINT

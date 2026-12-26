@@ -63,10 +63,10 @@ npm run dev          # Vite dev server on :5177 (host 0.0.0.0 for LAN)
 npm run build        # tsc + vite build → dist/
 npm run pack         # evenhub pack → lyrics-glow.ehpk
 npm run deploy       # build + pack
-npm test             # Vitest unit tests (103 passing)
+npm test             # Vitest unit tests (109 passing)
 npm run test:watch   # Vitest watch mode
 npm run sim          # simulator on :9898 against the dev server
-npm run test:e2e     # Mock-backed simulator suite (96 passing; starts mock + Vite + sim)
+npm run test:e2e     # Mock-backed simulator suite (97 passing; starts mock + Vite + sim)
 npx evenhub upload lyrics-glow.ehpk -m "<changelog>"   # CLI 0.2.0, after a one-time evenhub login from a real Terminal
 ```
 
@@ -85,7 +85,7 @@ npm run dev & npm run sim
 | File | Purpose |
 |---|---|
 | `src/main.ts` | Entry, phone settings UI, state machine, 250ms render tick |
-| `src/glasses.ts` | 576×288 glasses layout, karaoke clipping, and Tap/Hold control hints |
+| `src/glasses.ts` | 576×288 glasses layout, karaoke word-wrap, title-first header, and Tap/Hold control hints |
 | `src/phone-ui.ts` | Empty-state copy and which phone controls stay usable |
 | `src/spotify-setup.ts` | Redirect URI clipboard helper with WebView fallback |
 | `src/even.ts` | Glasses runtime wrapper (text container, gestures, contextual menu, BLE-write mutex) |

@@ -7,6 +7,7 @@ import {
   EMPTY_SPOTIFY_DISCONNECT_HINT,
   loadLyricsHint,
   playbackControlState,
+  playbackStatusHint,
   searchQueryHint,
   shouldExpandSpotifySetup,
   spotifyConnectHint,
@@ -31,6 +32,17 @@ describe('playbackControlState', () => {
       offsetDisabled: false,
       hint: '',
     })
+  })
+
+  it('hides the empty-state status after search, manual, or Spotify auto-detect load', () => {
+    expect(playbackStatusHint(false, 'Glasses connected.')).toBe(EMPTY_PLAYBACK_HINT)
+    expect(playbackStatusHint(true, 'Loaded 12 time-synced lines. Tap glasses (or Play) to start.')).toBe(
+      'Loaded 12 time-synced lines. Tap glasses (or Play) to start.',
+    )
+    expect(playbackStatusHint(true, 'Auto-loaded: White Christmas — Bing Crosby')).toBe(
+      'Auto-loaded: White Christmas — Bing Crosby',
+    )
+    expect(playbackStatusHint(true, 'Auto-loaded: White Christmas — Bing Crosby')).not.toBe(EMPTY_PLAYBACK_HINT)
   })
 })
 
