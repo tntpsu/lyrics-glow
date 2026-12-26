@@ -96,6 +96,10 @@ The return value indicates the call was accepted by the SDK, not that the OS gra
 
 Always serialize render calls through a mutex. The `enqueue()` pattern in `src/even.ts` is the canonical fix.
 
+### `createStartUpPageContainer` is one-shot per Even Hub session
+
+SDK 0.0.16 documents `createStartUpPageContainer` as the startup call (`Promise<StartUpPageCreateResult>`, `0` = success) and `rebuildPageContainer` as the later replace (`Promise<boolean>`). Spotify PKCE navigates the Even Hub WebView to `accounts.spotify.com` and back to the app origin, which reloads the page inside the same session. The second `createStartUpPageContainer` returns non-zero (`1` in simulator 0.9.5). If the app treats that as a failed connect, `even` stays `null`: Spotify tokens land in browser `localStorage` instead of `bridge.setLocalStorage`, and glasses stay frozen on the first-load idle frame. Recover by calling `rebuildPageContainer` with the same `containerTotalNum`, `textObject`, and `menuObject`, then continue as a live runtime. Lyrics Glow logs `[lyricsglow:even] startup container returned <code>; rebuilt page container`.
+
 ### SDK 0.0.14 and 0.0.15 can re-fire `setTimeout` / `setInterval` callbacks
 
 Both versions replace `window.setTimeout` / `window.setInterval` with a tracked wrapper (the bundle binds the originals and keeps a `Map` of live timers). The 0.0.16 changelog's only entry is "Fixed repeated execution of `setTimeout` / `setInterval` callbacks." Card Pack v0.4.3 and TrainForge v0.9.0 shipped on 0.0.14; both moved to 0.0.16 on 2026-11-03. Every other repo went 0.0.10 → 0.0.16 directly.

@@ -7,7 +7,7 @@
 //   - scripts/mock-backends.mjs for song-loaded / auto-detect scenarios
 //
 // `npm run test:e2e` starts those processes via scripts/run-e2e.mjs.
-// Pass --scenario=smoke|karaoke|plain|missing|error|search|rate|timeout|song-search|song-search-empty|song-search-rate|song-search-timeout|spotify-setup|autodetect to run one slice.
+// Pass --scenario=smoke|karaoke|plain|missing|error|search|rate|timeout|song-search|song-search-empty|song-search-rate|song-search-timeout|spotify-setup|oauth-reload|autodetect to run one slice.
 
 const SIM_BASE = process.env.SIM_BASE || 'http://127.0.0.1:9898'
 const MOCK_BASE = process.env.MOCK_BASE || 'http://127.0.0.1:8791'
@@ -453,6 +453,46 @@ async function runSpotifySetup() {
   check('Copy writes or selects the exact Redirect URI', Boolean(copied?.message?.includes('uri=http') && (copied?.message?.includes('ok=1') || copied?.message?.includes('selected=1'))), copied?.message ?? 'no copy log')
 }
 
+async function runOauthReload() {
+  console.log('Scenario: Spotify OAuth callback reload keeps glasses + native storage alive')
+  await bootLatch()
+
+  const idle = await waitForState(m => m.includes('loaded=0') && m.includes('hint=load'), { label: 'idle before reload' })
+  check('oauth-reload boots with no song loaded', idle.message.includes('loaded=0'), idle.message)
+
+  console.log('Persist a non-zero offset in native storage before the reload')
+  await menuPick(1)
+  const earlier = await waitForState(m => /\boffset=-500\b/.test(m), { label: 'offset -500 before reload', timeoutMs: 5_000 }).catch(() => null)
+  check('menu stores offset=-500 before the OAuth reload', earlier !== null, earlier?.message ?? 'no offset=-500 tick')
+
+  console.log('Long-press reloads the WebView onto a mocked Spotify ?code= callback')
+  await input('long_press')
+  const reloadLog = await waitForLog('[lyricsglow:e2e] oauth-reload', { label: 'oauth reload navigation', timeoutMs: 6_000 }).catch(() => null)
+  check('long-press starts the mocked OAuth callback reload', Boolean(reloadLog?.message?.includes('code=')), reloadLog?.message ?? 'no reload log')
+
+  const rebuilt = await waitForLog('[lyricsglow:even] startup container returned', { label: 'rebuild after reload', timeoutMs: 10_000 }).catch(() => null)
+  check('reload rebuilds the already-created glasses page', Boolean(rebuilt?.message?.includes('rebuilt page container')), rebuilt?.message ?? 'no rebuild log')
+
+  await bootLatch()
+  const restored = await waitForState(m => /\boffset=-500\b/.test(m), { label: 'offset restored after reload', timeoutMs: 10_000 }).catch(() => null)
+  check('native storage restores offset=-500 after the OAuth reload', restored !== null, restored?.message ?? await latestState())
+
+  const connected = await waitForLog('connected=1', { label: 'spotify connected after oauth reload', timeoutMs: 8_000 }).catch(() => null)
+  check('mocked PKCE callback stores Spotify tokens after reload', Boolean(connected?.message?.includes('connected=1')), connected?.message ?? 'no connected=1 snapshot')
+
+  await waitForLog('[lyricsglow:load] status=ok', { label: 'autoload after reload', timeoutMs: 10_000 })
+  const loaded = await waitForState(m => m.includes('loaded=1') && m.includes('plain=0'), { label: 'song painted after reload', timeoutMs: 8_000 })
+  check('glasses render lyrics after the OAuth reload', loaded.message.includes('loaded=1'), loaded.message)
+
+  await input('click')
+  const playing = await waitForState(m => m.includes('playing=1') && m.includes('loaded=1'), { label: 'tap works after reload' })
+  check('glasses tap still drives playback after reload', playing.message.includes('playing=1'), playing.message)
+
+  await menuPick(2)
+  const later = await waitForState(m => /\boffset=0\b/.test(m), { label: 'offset 0 after reload', timeoutMs: 5_000 }).catch(() => null)
+  check('contextual menu still works after the OAuth reload', later !== null, later?.message ?? 'no offset=0 tick')
+}
+
 async function runAutodetect() {
   console.log('Scenario: Spotify auto-detect against mock Spotify + LRCLIB')
   await bootLatch()
@@ -544,6 +584,7 @@ async function main() {
   else if (SCENARIO === 'song-search-rate') await runSongSearchRate()
   else if (SCENARIO === 'song-search-timeout') await runSongSearchTimeout()
   else if (SCENARIO === 'spotify-setup') await runSpotifySetup()
+  else if (SCENARIO === 'oauth-reload') await runOauthReload()
   else if (SCENARIO === 'autodetect') await runAutodetect()
   else throw new Error(`unknown scenario ${SCENARIO}`)
 

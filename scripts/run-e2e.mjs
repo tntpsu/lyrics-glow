@@ -137,6 +137,18 @@ async function main() {
     ['song-search-rate', e2eUrl({ search: 'rate query', searchEnter: '1' })],
     ['song-search-timeout', e2eUrl({ search: 'timeout query', searchEnter: '1', timeoutMs: '800' })],
     ['spotify-setup', e2eUrl({ clickPlay: '1', clickRestart: '1', clickDisconnect: '1', clickConnect: '1', copyRedirect: '1' })],
+    ['oauth-reload', e2eUrl({
+      persistSpotify: '1',
+      reloadOnLongPress: '1',
+      autoloadAfterReload: '1',
+      artist: 'Fixture',
+      track: 'Synced Song',
+      spotify: `${MOCK_BASE}/v1`,
+      spotifyTokenUrl: `${MOCK_BASE}/api/token`,
+      spotifyClientId: 'e2e-client',
+      spotifyVerifier: 'e2e-verifier',
+      oauthCode: 'e2e-oauth-code',
+    })],
     ['autodetect', e2eUrl({
       autodetect: '1',
       spotify: `${MOCK_BASE}/v1`,

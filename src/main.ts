@@ -109,6 +109,7 @@ import {
   generateCodeVerifier,
   readAuthCodeFromUrl,
   setSpotifyApiBase,
+  setSpotifyTokenBase,
   type SpotifyTokens,
 } from './spotify'
 import {
@@ -1044,6 +1045,29 @@ async function bootstrap(): Promise<void> {
     setStorageBridge({ getStorage: even.getStorage, setStorage: even.setStorage })
   }
 
+  // Simulator / local e2e: query params can point LRCLIB + Spotify at a
+  // mock server and optionally auto-load or enable auto-detect. Gated to
+  // Vite DEV so a packaged build ignores them. Network overrides and the
+  // OAuth persist hook run before the callback exchange so a mocked
+  // `?code=` reload can finish PKCE against the mock token endpoint.
+  const e2e = import.meta.env.DEV ? new URLSearchParams(window.location.search) : null
+  if (e2e?.get('e2e') === '1') {
+    const lrclib = e2e.get('lrclib')
+    if (lrclib) setLrclibBase(lrclib)
+    const timeout = Number(e2e.get('timeoutMs') || '')
+    if (Number.isFinite(timeout) && timeout > 0) setLrclibTimeoutMs(timeout)
+    const spotifyApi = e2e.get('spotify')
+    if (spotifyApi) setSpotifyApiBase(spotifyApi)
+    const spotifyTokenUrl = e2e.get('spotifyTokenUrl')
+    if (spotifyTokenUrl) setSpotifyTokenBase(spotifyTokenUrl)
+    if (e2e.get('persistSpotify') === '1') {
+      const persistId = e2e.get('spotifyClientId')
+      const persistVerifier = e2e.get('spotifyVerifier')
+      if (persistId) await setSpotifyClientId(persistId)
+      if (persistVerifier) await setSpotifyVerifier(persistVerifier)
+    }
+  }
+
   // Hydrate stored config. Old installs may still have a local-bridge URL;
   // ignore it and clear the leftover key so it cannot affect this build.
   const last = await getLastSong()
@@ -1097,17 +1121,7 @@ async function bootstrap(): Promise<void> {
   autoDetectOn = await getAutoDetect()
   autoDetectInput.checked = autoDetectOn
 
-  // Simulator / local e2e: query params can point LRCLIB + Spotify at a
-  // mock server and optionally auto-load or enable auto-detect. Gated to
-  // Vite DEV so a packaged build ignores them.
-  const e2e = import.meta.env.DEV ? new URLSearchParams(window.location.search) : null
   if (e2e?.get('e2e') === '1') {
-    const lrclib = e2e.get('lrclib')
-    if (lrclib) setLrclibBase(lrclib)
-    const timeout = Number(e2e.get('timeoutMs') || '')
-    if (Number.isFinite(timeout) && timeout > 0) setLrclibTimeoutMs(timeout)
-    const spotifyApi = e2e.get('spotify')
-    if (spotifyApi) setSpotifyApiBase(spotifyApi)
     const e2eToken = e2e.get('spotifyToken')
     const e2eClientId = e2e.get('spotifyClientId')
     if (e2eToken && e2eClientId) {
@@ -1155,6 +1169,7 @@ async function bootstrap(): Promise<void> {
   even.onDoubleTap(onDoubleTap)
   even.onMenuSelect(onMenuSelect)
   even.onForeground(() => { void paint() })
+  even.onLongPress(() => { maybeE2eOauthReload(e2e) })
 
   // Start a render loop even before a song loads, so the dev preview / state
   // log emits regular ticks the regression script can latch onto.
@@ -1172,6 +1187,23 @@ async function maybeE2eAutoload(e2e: URLSearchParams | null): Promise<void> {
   artistInput.value = e2e.get('artist') ?? ''
   trackInput.value = e2e.get('track') ?? ''
   await loadFromInputs()
+}
+
+function maybeE2eOauthReload(e2e: URLSearchParams | null): void {
+  if (!e2e || e2e.get('e2e') !== '1' || e2e.get('reloadOnLongPress') !== '1') return
+  const next = new URL(window.location.href)
+  next.searchParams.delete('reloadOnLongPress')
+  next.searchParams.delete('persistSpotify')
+  next.searchParams.set('code', e2e.get('oauthCode') || 'e2e-oauth-code')
+  next.searchParams.set('oauthReload', '1')
+  if (e2e.get('autoloadAfterReload') === '1') {
+    next.searchParams.set('autoload', '1')
+    next.searchParams.set('artist', e2e.get('artist') || 'Fixture')
+    next.searchParams.set('track', e2e.get('track') || 'Synced Song')
+  }
+  // eslint-disable-next-line no-console
+  console.log(`[lyricsglow:e2e] oauth-reload ${next.pathname}${next.search}`)
+  window.location.href = next.toString()
 }
 
 async function maybeE2eUi(e2e: URLSearchParams | null): Promise<void> {

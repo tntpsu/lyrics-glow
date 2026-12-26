@@ -13,6 +13,7 @@ import {
   MenuContainerProperty,
   MenuItemProperty,
   OsEventTypeList,
+  RebuildPageContainer,
   TextContainerProperty,
   TextContainerUpgrade,
   isMenuNameWithinLimit,
@@ -36,6 +37,7 @@ export interface EvenRuntime {
   onSwipe: (handler: (dir: SwipeDir, source: InputSource) => void) => void
   onDoubleTap: (handler: (source: InputSource) => void) => void
   onForeground: (handler: () => void) => void
+  onLongPress: (handler: () => void) => void
   // Contextual menu (tap-and-hold) selection, by the MenuSpec id passed to
   // connectEvenRuntime. Unsupported firmware never fires it.
   onMenuSelect: (handler: (itemID: number) => void) => void
@@ -96,13 +98,40 @@ export async function connectEvenRuntime(
     isEventCapture: 1,
   })
 
-  const created = await bridge.createStartUpPageContainer(
-    new CreateStartUpPageContainer({ containerTotalNum: 1, textObject: [main], menuObject }),
-  )
-  if (created !== 0) return null
+  const page = { containerTotalNum: 1, textObject: [main], menuObject }
+  let created: number
+  try {
+    created = await bridge.createStartUpPageContainer(new CreateStartUpPageContainer(page))
+  } catch {
+    created = -1
+  }
 
+  // Spotify PKCE returns to this same Even Hub session, so bootstrap() runs
+  // again while the glasses page from the first load is still alive.
+  // createStartUpPageContainer is a one-shot call (0 = success); a second
+  // call in that session is rejected. rebuildPageContainer returns boolean
+  // and is the SDK 0.0.16 path for replacing an already-created page.
   let lastSent = initial
   let lastLen = initial.length
+  if (created !== 0) {
+    let rebuilt = false
+    try {
+      rebuilt = await bridge.rebuildPageContainer(new RebuildPageContainer(page))
+    } catch {
+      rebuilt = false
+    }
+    if (!rebuilt) {
+      // eslint-disable-next-line no-console
+      console.log(`[lyricsglow:even] startup container returned ${created}; rebuild failed`)
+      return null
+    }
+    // eslint-disable-next-line no-console
+    console.log(`[lyricsglow:even] startup container returned ${created}; rebuilt page container`)
+    // rebuildPageContainer paints `initial`, but the first paint() must still
+    // push the idle/karaoke frame even if that string happens to match.
+    lastSent = ''
+    lastLen = 0
+  }
 
   let busy: Promise<unknown> = Promise.resolve()
   function enqueue<T>(work: () => Promise<T>): Promise<T> {
@@ -115,6 +144,7 @@ export async function connectEvenRuntime(
   let swipeHandler: ((dir: SwipeDir, source: InputSource) => void) | null = null
   let doubleTapHandler: ((source: InputSource) => void) | null = null
   let foregroundHandler: (() => void) | null = null
+  let longPressHandler: (() => void) | null = null
   let menuHandler: ((itemID: number) => void) | null = null
 
   function classifySource(src: number | undefined): InputSource {
@@ -145,6 +175,7 @@ export async function connectEvenRuntime(
       const src = classifySource(event.sysEvent.eventSource)
       if (t === 0) { tapHandler?.(src); return }
       if (t === OsEventTypeList.DOUBLE_CLICK_EVENT) { doubleTapHandler?.(src); return }
+      if (t === OsEventTypeList.LONG_PRESS_EVENT) { longPressHandler?.(); return }
       if (t === OsEventTypeList.FOREGROUND_ENTER_EVENT) { foregroundHandler?.(); return }
     }
   })
@@ -170,6 +201,7 @@ export async function connectEvenRuntime(
     onSwipe(h) { swipeHandler = h },
     onDoubleTap(h) { doubleTapHandler = h },
     onForeground(h) { foregroundHandler = h },
+    onLongPress(h) { longPressHandler = h },
     onMenuSelect(h) { menuHandler = h },
     async exitApp(): Promise<void> { await bridge.shutDownPageContainer(1) },
     async getStorage(key) {
