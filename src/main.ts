@@ -46,6 +46,7 @@ import {
   EMPTY_PLAYBACK_HINT,
   loadLyricsHint,
   playbackControlState,
+  playbackStatusHint,
   searchQueryHint,
   shouldExpandSpotifySetup,
   spotifyConnectHint,
@@ -249,7 +250,9 @@ app.innerHTML = `
     </section>
 
     <p id="status" style="font-size:.9rem; color:#444; margin:0 0 .5rem 0;">Initialising…</p>
-    <pre id="preview" style="background:#111; color:#7fff7f; padding:1rem; border-radius:8px; min-height:200px; font-size:.95rem; line-height:1.5; white-space:pre-wrap;">(glasses preview)</pre>
+    <div id="preview-frame" style="width:100%; max-width:576px; container-type:inline-size;">
+      <pre id="preview" style="background:#111; color:#7fff7f; margin:0; padding:12px; border-radius:8px; width:100%; min-height:200px; box-sizing:border-box; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size:clamp(8px, calc((100cqi - 24px) / 36), 13px); line-height:1.45; white-space:pre; overflow:hidden;">(glasses preview)</pre>
+    </div>
 
     <details style="margin-top:1rem; color:#555;">
       <summary style="cursor:pointer;">Glasses gestures</summary>
@@ -291,6 +294,16 @@ const playbackHintEl = app.querySelector<HTMLParagraphElement>('#playback-hint')
 const offsetHintEl = app.querySelector<HTMLParagraphElement>('#offset-hint')!
 const status = app.querySelector<HTMLParagraphElement>('#status')!
 const preview = app.querySelector<HTMLPreElement>('#preview')!
+
+function fitPreviewFont(): void {
+  // Scale the monospace preview so a full G2 line stays on one row in the phone box.
+  let size = 13
+  preview.style.fontSize = `${size}px`
+  while (preview.scrollWidth > preview.clientWidth + 1 && size > 7) {
+    size -= 0.25
+    preview.style.fontSize = `${size}px`
+  }
+}
 const autoDetectInput = app.querySelector<HTMLInputElement>('#auto-detect')!
 const autoStatus = app.querySelector<HTMLParagraphElement>('#auto-status')!
 const spotifyClientIdInput = app.querySelector<HTMLInputElement>('#spotify-client-id')!
@@ -329,6 +342,11 @@ function syncPlaybackControls(): void {
   offsetHintEl.textContent = state.offsetDisabled
     ? 'Load a song first to adjust sync offset. Negative = lyrics show earlier. Positive = lyrics show later.'
     : 'Negative = lyrics show earlier. Positive = lyrics show later.'
+  if (song && status.textContent === EMPTY_PLAYBACK_HINT) {
+    status.textContent = even
+      ? 'Glasses connected.'
+      : 'Running outside the Even runtime — browser preview only.'
+  }
 }
 
 function explainEmptyPlayback(): void {
@@ -343,7 +361,7 @@ function logUiSnapshot(): void {
   const state = playbackControlState(Boolean(song))
   const redirect = encodeURIComponent(redirectUri())
   // eslint-disable-next-line no-console
-  console.log(`[lyricsglow:ui] loaded=${song ? 1 : 0} play=${state.playDisabled ? 'disabled' : 'enabled'} restart=${state.restartDisabled ? 'disabled' : 'enabled'} offset=${state.offsetDisabled ? 'disabled' : 'enabled'} hint=${state.hint ? 1 : 0} spotifyGuide=${spotifySetupEl.open ? 1 : 0} copy=${spotifyCopyBtn ? 1 : 0} redirect=${redirect} connected=${spotifyTokens ? 1 : 0}`)
+  console.log(`[lyricsglow:ui] loaded=${song ? 1 : 0} play=${state.playDisabled ? 'disabled' : 'enabled'} restart=${state.restartDisabled ? 'disabled' : 'enabled'} offset=${state.offsetDisabled ? 'disabled' : 'enabled'} hint=${state.hint ? 1 : 0} statusHint=${status.textContent === EMPTY_PLAYBACK_HINT ? 1 : 0} spotifyGuide=${spotifySetupEl.open ? 1 : 0} copy=${spotifyCopyBtn ? 1 : 0} redirect=${redirect} connected=${spotifyTokens ? 1 : 0}`)
 }
 
 spotifyClientIdInput.addEventListener('change', async () => {
@@ -492,6 +510,7 @@ async function paint(): Promise<void> {
   if (key === lastRenderedKey) return
   lastRenderedKey = key
   preview.textContent = text
+  fitPreviewFont()
   // eslint-disable-next-line no-console
   console.log(`[lyricsglow:glasses] hint=${glassesControlHint(Boolean(song), isPlaying)}`)
   if (even) await even.render(text)
@@ -635,13 +654,13 @@ async function applyLoadedTrack(track: LrclibTrack, source: 'manual' | 'search')
   manualLineBias = 0
   isPlaying = false
   playBtn.textContent = '▶ Play'
-  syncPlaybackControls()
-  logUiSnapshot()
   if (lrcLines.length === 0) {
     status.textContent = `Loaded plain lyrics only — ${song.plainLyrics?.split('\n').length ?? 0} lines (no time-sync).`
   } else {
     status.textContent = `Loaded ${lrcLines.length} time-synced lines. Tap glasses (or Play) to start.`
   }
+  syncPlaybackControls()
+  logUiSnapshot()
   // eslint-disable-next-line no-console
   console.log(`[lyricsglow:load] status=ok lines=${lrcLines.length} plain=${lrcLines.length === 0 ? 1 : 0} source=${source}`)
   await paint()
@@ -885,8 +904,6 @@ async function loadFromTrack(
   manualLineBias = 0
   isPlaying = true
   playBtn.textContent = '❙❙ Pause'
-  syncPlaybackControls()
-  logUiSnapshot()
   artistInput.value = artist
   trackInput.value = track
   if (!renderTimer) renderTimer = setInterval(() => void paint(), RENDER_TICK_MS)
@@ -894,6 +911,9 @@ async function loadFromTrack(
     lrcLines.length > 0 ? '' : ' (plain only)'
   }`
   autoStatus.textContent = autoDetectStatus
+  status.textContent = autoDetectStatus
+  syncPlaybackControls()
+  logUiSnapshot()
   // eslint-disable-next-line no-console
   console.log(`[lyricsglow:load] status=ok lines=${lrcLines.length} plain=${lrcLines.length === 0 ? 1 : 0} auto=1`)
   await paint()
@@ -1152,9 +1172,10 @@ async function bootstrap(): Promise<void> {
   }
 
   if (!even) {
-    status.textContent = song
-      ? 'Running outside the Even runtime — browser preview only.'
-      : EMPTY_PLAYBACK_HINT
+    status.textContent = playbackStatusHint(
+      Boolean(song),
+      'Running outside the Even runtime — browser preview only.',
+    )
     logUiSnapshot()
     await paint()
     await maybeE2eAutoload(e2e)
@@ -1163,7 +1184,7 @@ async function bootstrap(): Promise<void> {
     return
   }
 
-  status.textContent = song ? 'Glasses connected.' : EMPTY_PLAYBACK_HINT
+  status.textContent = playbackStatusHint(Boolean(song), 'Glasses connected.')
   even.onTap(onTap)
   even.onSwipe(onSwipe)
   even.onDoubleTap(onDoubleTap)

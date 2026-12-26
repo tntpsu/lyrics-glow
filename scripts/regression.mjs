@@ -204,7 +204,7 @@ async function runKaraoke() {
   const pausedHint = await waitForLog('[lyricsglow:glasses] hint=Tap: Resume · Hold: Sync', { label: 'paused glasses hint', timeoutMs: 5_000 }).catch(() => null)
   check('paused glasses text says Tap: Resume · Hold: Sync', pausedHint !== null, pausedHint?.message ?? 'no paused hint')
   const loadedUi = await waitForLog('[lyricsglow:ui] loaded=1', { label: 'loaded phone UI snapshot', timeoutMs: 5_000 }).catch(() => null)
-  check('phone Play/Restart/offset enable after lyrics load', Boolean(loadedUi?.message?.includes('play=enabled') && loadedUi?.message?.includes('restart=enabled') && loadedUi?.message?.includes('offset=enabled') && loadedUi?.message?.includes('hint=0')), loadedUi?.message ?? 'no loaded ui snapshot')
+  check('phone Play/Restart/offset enable after lyrics load', Boolean(loadedUi?.message?.includes('play=enabled') && loadedUi?.message?.includes('restart=enabled') && loadedUi?.message?.includes('offset=enabled') && loadedUi?.message?.includes('hint=0') && loadedUi?.message?.includes('statusHint=0')), loadedUi?.message ?? 'no loaded ui snapshot')
   if (parseState(loaded.message).offset !== '0') {
     // Persisted offset from a previous simulator session would skew line asserts.
     for (let i = 0; i < 8 && parseState(await latestState()).offset !== '0'; i += 1) {
@@ -506,6 +506,8 @@ async function runAutodetect() {
   await waitForLog('[lyricsglow:load] status=ok', { label: 'auto-loaded synced song', timeoutMs: 12_000 })
   const loaded = await waitForState(m => m.includes('loaded=1') && m.includes('playing=1') && m.includes('plain=0'), { label: 'auto-detect loaded song', timeoutMs: 8_000 })
   check('auto-detect loads the playing track', loaded.message.includes('loaded=1'), loaded.message)
+  const loadedUi = await waitForLog('[lyricsglow:ui] loaded=1', { label: 'auto-detect phone UI snapshot', timeoutMs: 5_000 }).catch(() => null)
+  check('phone empty-state hint hides after Spotify auto-detect load', Boolean(loadedUi?.message?.includes('play=enabled') && loadedUi?.message?.includes('hint=0') && loadedUi?.message?.includes('statusHint=0')), loadedUi?.message ?? 'no auto-detect ui snapshot')
 
   console.log('Track change to a second song')
   await mockControl({ playing: true, artist: 'Fixture', track: 'Next Song', positionMs: 0 })
