@@ -1,6 +1,6 @@
 # TESTS — coverage matrix (lyrics-glow v0.4.2)
 
-Last updated: 2026-12-25 (one-tap LRCLIB song search / autocomplete).
+Last updated: 2026-12-26 (empty-state controls, glasses playback hints, Spotify Client ID setup guide).
 
 Full taxonomy + discipline: `~/.claude/skills/coverage-matrix/SKILL.md`. Empty cells block the next ship. `/ship-app` blocks if this file has unfilled cells.
 
@@ -16,6 +16,9 @@ Full taxonomy + discipline: `~/.claude/skills/coverage-matrix/SKILL.md`. Empty c
 | Karaoke 3-line scroll | e2e | n/a | n/a | n/a | n/a | e2e |
 | End-of-song elapsed clamp | e2e + unit:lrc | n/a | n/a | n/a | n/a | n/a |
 | Tap-pause-resume | e2e | n/a | n/a | n/a | n/a | n/a |
+| Nothing-loaded phone controls (Play / Restart / Offset disabled + “Search or load a song first…”) | e2e + unit:phone-ui | e2e | n/a | n/a | n/a | n/a |
+| On-glasses hints: idle `Load a song on phone`, playing `Tap: Pause`, paused `Tap: Resume` | e2e + unit:glasses | e2e | n/a | n/a | n/a | n/a |
+| Spotify Client ID setup steps + Redirect URI Copy | e2e + unit:phone-ui + unit:spotify-setup | n/a | n/a | n/a | n/a | n/a |
 | Swipe-bias offset | e2e | n/a | n/a | n/a | n/a | n/a |
 | v0.4.0 contextual menu: Lyrics earlier / later move the persisted offset by 500 ms (state marker `offset=`), Restart with no song is a no-op; spec passes the SDK page-menu validator; `stepOffset` clamps to the slider range | e2e + unit:menu + unit:lrc (`lyricClockMs`) | unit:menu (limits, unique ids, no exit item, clamp) | n/a | n/a | n/a | n/a |
 | Menu Restart song / Center on clock with a loaded song; Re-sync to player with auto-detect on | e2e | e2e:7 (no song) | n/a | manual:hw | e2e | e2e |
@@ -31,8 +34,8 @@ Full taxonomy + discipline: `~/.claude/skills/coverage-matrix/SKILL.md`. Empty c
 ## By dimension (status)
 
 - **Static:** lint+tsc ✓, app-json validation ✓ (public HTTPS origins only; zero stale-IP warnings)
-- **Unit:** 83/83 tests passing (LRC parser + binary-search line picker + offset clock + end-of-song clamp + auto-detect helpers + LRCLIB search/429/timeout + song-search query/filter/stale-request/direct-load + Spotify timeout + menu + SDK floor + legacy storage cleanup)
-- **E2E:** `npm run test:e2e` boots a local mock LRCLIB/Spotify server, Vite, and the simulator, then runs smoke + karaoke + plain + not-found + HTTP error + search fallback + 429 + timeout + one-tap song search + empty/429/timeout search + Spotify auto-detect (70/70). The double-tap exit runs last in the smoke scenario: simulator 0.9.5 honours `shutDownPageContainer`, so every input after it is dropped.
+- **Unit:** 100/100 tests passing (LRC parser + binary-search line picker + offset clock + end-of-song clamp + auto-detect helpers + LRCLIB search/429/timeout + song-search query/filter/stale-request/direct-load + Spotify timeout + menu + SDK floor + legacy storage cleanup + glasses hints/clipping + empty-state phone copy + Redirect URI clipboard helper)
+- **E2E:** `npm run test:e2e` boots a local mock LRCLIB/Spotify server, Vite, and the simulator, then runs smoke + karaoke + plain + not-found + HTTP error + search fallback + 429 + timeout + one-tap song search + empty/429/timeout search + Spotify setup guide + Spotify auto-detect (87/87). The double-tap exit runs last in the smoke scenario: simulator 0.9.5 honours `shutDownPageContainer`, so every input after it is dropped.
 - **Backend integration:** `scripts/test-backends.mjs` — LRCLIB live fetch
 - **Performance:** 250ms re-render cadence (faster than dashboard's 10s heartbeat) — verified by hand
 - **Security:** Spotify PKCE tokens in Even Hub storage; no secrets in source ✓

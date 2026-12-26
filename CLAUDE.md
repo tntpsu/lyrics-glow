@@ -15,9 +15,9 @@ npm run dev                   # Vite (port set in vite.config.ts)
 npm run build                 # tsc + vite build → dist/
 npm run pack                  # lint-app-json + evenhub pack → lyrics-glow.ehpk
 npm run deploy                # build + pack
-npm test                      # vitest (83 tests)
+npm test                      # vitest (100 tests)
 npm run sim                   # simulator on :9898 (launched by path; npx evenhub-simulator 404s)
-npm run test:e2e              # mock-backed simulator regression (70 checks)
+npm run test:e2e              # mock-backed simulator regression (87 checks)
 npx evenhub upload lyrics-glow.ehpk -m "<changelog>"   # CLI 0.2.0; one-time `evenhub login` from a real Terminal
 npm run test:backends         # live integration tests against LRCLIB
 npx evenhub qr --url http://<lan-ip>:<port>
@@ -36,7 +36,9 @@ npx evenhub qr --url http://<lan-ip>:<port>
 - **Manual mode** is the default. The user searches for a song or pastes artist + title, fetches LRC, then taps Play — Lyrics Glow runs its own playback timer (no real audio sync, just a constant-rate clock).
 - **Auto-detect requires Spotify PKCE**. Without a connected Spotify session the checkbox stays off. There is no local Mac bridge in the public build.
 - **No-LRC fallback**: if LRCLIB has no synced version, the glasses show the first six plain (un-synced) lines as a static block. No auto-scroll.
-- **State markers**: `console.log('[lyricsglow:state] ...')` from `src/main.ts paint()` — used by `scripts/regression.mjs` and the shared `countStateLogs()` helper.
+- **State markers**: `console.log('[lyricsglow:state] ...')` from `src/main.ts paint()` — used by `scripts/regression.mjs` and the shared `countStateLogs()` helper. The marker now carries `hint=load|pause|resume`. Phone empty-state and Spotify setup emit `[lyricsglow:ui]` / `[lyricsglow:ui-action]` / `[lyricsglow:spotify-copy]`.
+- **Empty state**: Play / Restart / Offset stay disabled until lyrics load. The phone hint is `Search or load a song first to start playback.` Glasses idle text is `Load a song on phone`.
+- **Glasses hints**: playing `Tap: Pause · Hold: Sync`, paused `Tap: Resume · Hold: Sync`. Karaoke lines are clipped so the 576×288 window stays unwrapped.
 - **Network whitelist**: `app.json` allows only `https://lrclib.net`, `https://accounts.spotify.com`, and `https://api.spotify.com`.
 
 ## Critical quirks (also see KNOWN_QUIRKS.md)

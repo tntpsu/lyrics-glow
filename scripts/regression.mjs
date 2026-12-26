@@ -7,7 +7,7 @@
 //   - scripts/mock-backends.mjs for song-loaded / auto-detect scenarios
 //
 // `npm run test:e2e` starts those processes via scripts/run-e2e.mjs.
-// Pass --scenario=smoke|karaoke|plain|missing|error|search|rate|timeout|song-search|song-search-empty|song-search-rate|song-search-timeout|autodetect to run one slice.
+// Pass --scenario=smoke|karaoke|plain|missing|error|search|rate|timeout|song-search|song-search-empty|song-search-rate|song-search-timeout|spotify-setup|autodetect to run one slice.
 
 const SIM_BASE = process.env.SIM_BASE || 'http://127.0.0.1:9898'
 const MOCK_BASE = process.env.MOCK_BASE || 'http://127.0.0.1:8791'
@@ -140,6 +140,14 @@ async function runSmoke() {
     { label: 'idle ticking with no song loaded' },
   )
   check('app boots and idle ticks', idle.message.includes('loaded=0'), idle.message)
+  check('idle glasses hint asks to load a song', idle.message.includes('hint=load'), idle.message)
+
+  const idleGlasses = await waitForLog('[lyricsglow:glasses] hint=Load a song on phone', { label: 'idle glasses hint', timeoutMs: 5_000 }).catch(() => null)
+  check('idle glasses text says Load a song on phone', idleGlasses !== null, idleGlasses?.message ?? 'no idle glasses hint')
+
+  const emptyUi = await waitForLog('[lyricsglow:ui] loaded=0', { label: 'empty phone UI snapshot', timeoutMs: 5_000 }).catch(() => null)
+  check('phone Play/Restart/offset stay disabled with no song', Boolean(emptyUi?.message?.includes('play=disabled') && emptyUi?.message?.includes('restart=disabled') && emptyUi?.message?.includes('offset=disabled') && emptyUi?.message?.includes('hint=1')), emptyUi?.message ?? 'no ui snapshot')
+  check('Spotify setup guide is expanded before a Client ID is saved', Boolean(emptyUi?.message?.includes('spotifyGuide=1') && emptyUi?.message?.includes('copy=1') && emptyUi?.message?.includes('redirect=')), emptyUi?.message ?? 'no ui snapshot')
 
   console.log('2. Render loop keeps producing state logs (sample 3s, expect ≥2)')
   const ticks = await countStateLogs(3_000)
@@ -152,6 +160,7 @@ async function runSmoke() {
     { label: 'state stays at loaded=0 after tap-without-song' },
   )
   check('tap with no song is a no-op', afterTap.message.includes('playing=0'), afterTap.message)
+  check('tap with no song keeps the idle hint', afterTap.message.includes('hint=load'), afterTap.message)
 
   console.log('4. Swipe down with no song — no bias change (song-empty guard)')
   await input('down')
@@ -191,6 +200,11 @@ async function runKaraoke() {
   await waitForLog('[lyricsglow:load] status=ok', { label: 'synced song loaded', timeoutMs: 10_000 })
   const loaded = await waitForState(m => m.includes('loaded=1') && m.includes('plain=0'), { label: 'synced song on glasses' })
   check('synced song loads', loaded.message.includes('track=Synced%20Song') || loaded.message.includes('track=Synced'), loaded.message)
+  check('loaded paused glasses hint is Tap: Resume', loaded.message.includes('hint=resume'), loaded.message)
+  const pausedHint = await waitForLog('[lyricsglow:glasses] hint=Tap: Resume · Hold: Sync', { label: 'paused glasses hint', timeoutMs: 5_000 }).catch(() => null)
+  check('paused glasses text says Tap: Resume · Hold: Sync', pausedHint !== null, pausedHint?.message ?? 'no paused hint')
+  const loadedUi = await waitForLog('[lyricsglow:ui] loaded=1', { label: 'loaded phone UI snapshot', timeoutMs: 5_000 }).catch(() => null)
+  check('phone Play/Restart/offset enable after lyrics load', Boolean(loadedUi?.message?.includes('play=enabled') && loadedUi?.message?.includes('restart=enabled') && loadedUi?.message?.includes('offset=enabled') && loadedUi?.message?.includes('hint=0')), loadedUi?.message ?? 'no loaded ui snapshot')
   if (parseState(loaded.message).offset !== '0') {
     // Persisted offset from a previous simulator session would skew line asserts.
     for (let i = 0; i < 8 && parseState(await latestState()).offset !== '0'; i += 1) {
@@ -203,6 +217,9 @@ async function runKaraoke() {
   await input('click')
   const playing = await waitForState(m => m.includes('playing=1') && m.includes('loaded=1'), { label: 'playing after tap' })
   check('tap starts playback', playing.message.includes('playing=1'), playing.message)
+  check('playing glasses hint is Tap: Pause', playing.message.includes('hint=pause'), playing.message)
+  const playingHint = await waitForLog('[lyricsglow:glasses] hint=Tap: Pause · Hold: Sync', { label: 'playing glasses hint', timeoutMs: 5_000 }).catch(() => null)
+  check('playing glasses text says Tap: Pause · Hold: Sync', playingHint !== null, playingHint?.message ?? 'no playing hint')
   const advanced = await waitForState(m => {
     const s = parseState(m)
     return s.playing === '1' && Number(s.line) >= 2
@@ -216,6 +233,7 @@ async function runKaraoke() {
   await new Promise(r => setTimeout(r, 1_500))
   const stillPaused = parseState(await latestState())
   check('pause stops playback', stillPaused.playing === '0' && stillPaused.line === pausedLine, `line=${stillPaused.line} playing=${stillPaused.playing}`)
+  check('paused glasses hint returns to Tap: Resume', stillPaused.hint === 'resume', JSON.stringify(stillPaused))
   await input('click')
   const resumed = await waitForState(m => m.includes('playing=1'), { label: 'resumed' })
   check('resume continues playback', resumed.message.includes('playing=1'), resumed.message)
@@ -412,6 +430,29 @@ async function runSongSearchTimeout() {
   check('search timeout does not load a song', idle.message.includes('loaded=0'), idle.message)
 }
 
+async function runSpotifySetup() {
+  console.log('Scenario: Spotify Client ID setup guide and empty-control explanations')
+  await bootLatch()
+
+  const idle = await waitForState(m => m.includes('loaded=0') && m.includes('hint=load'), { label: 'idle before empty clicks' })
+  check('spotify-setup boots with no song loaded', idle.message.includes('loaded=0'), idle.message)
+
+  const ui = await waitForLog('[lyricsglow:ui] loaded=0', { label: 'empty UI snapshot', timeoutMs: 5_000 }).catch(() => null)
+  check('setup guide, redirect URI, and Copy button are present', Boolean(ui?.message?.includes('spotifyGuide=1') && ui?.message?.includes('copy=1') && /redirect=http/.test(ui?.message ?? '')), ui?.message ?? 'no ui snapshot')
+
+  const playClick = await waitForLog('[lyricsglow:ui-action] empty-playback', { label: 'empty Play explanation', timeoutMs: 6_000 }).catch(() => null)
+  check('clicking Play with no song explains what to do next', Boolean(playClick?.message?.includes('Search or load a song first to start playback.')), playClick?.message ?? 'no empty-playback hint')
+
+  const connectMiss = await waitForLog('[lyricsglow:ui-action] spotify-connect-missing', { label: 'connect without client id', timeoutMs: 5_000 }).catch(() => null)
+  check('Connect without a Client ID explains the missing setup', connectMiss !== null, connectMiss?.message ?? 'no connect-missing log')
+
+  const disconnectIdle = await waitForLog('[lyricsglow:ui-action] spotify-disconnect-idle', { label: 'disconnect while idle', timeoutMs: 5_000 }).catch(() => null)
+  check('Disconnect while not connected explains that Spotify is idle', disconnectIdle !== null, disconnectIdle?.message ?? 'no disconnect-idle log')
+
+  const copied = await waitForLog('[lyricsglow:spotify-copy]', { label: 'redirect URI copy', timeoutMs: 6_000 }).catch(() => null)
+  check('Copy writes or selects the exact Redirect URI', Boolean(copied?.message?.includes('uri=http') && (copied?.message?.includes('ok=1') || copied?.message?.includes('selected=1'))), copied?.message ?? 'no copy log')
+}
+
 async function runAutodetect() {
   console.log('Scenario: Spotify auto-detect against mock Spotify + LRCLIB')
   await bootLatch()
@@ -502,6 +543,7 @@ async function main() {
   else if (SCENARIO === 'song-search-empty') await runSongSearchEmpty()
   else if (SCENARIO === 'song-search-rate') await runSongSearchRate()
   else if (SCENARIO === 'song-search-timeout') await runSongSearchTimeout()
+  else if (SCENARIO === 'spotify-setup') await runSpotifySetup()
   else if (SCENARIO === 'autodetect') await runAutodetect()
   else throw new Error(`unknown scenario ${SCENARIO}`)
 

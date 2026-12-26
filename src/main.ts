@@ -36,6 +36,22 @@ import {
   createPollGuard,
   shouldAttemptLookup,
 } from './autodetect'
+import {
+  glassesControlHint,
+  glassesHintToken,
+  renderGlassesText as renderGlassesLayout,
+} from './glasses'
+import {
+  EMPTY_AUTODETECT_HINT,
+  EMPTY_PLAYBACK_HINT,
+  loadLyricsHint,
+  playbackControlState,
+  searchQueryHint,
+  shouldExpandSpotifySetup,
+  spotifyConnectHint,
+  spotifyDisconnectHint,
+} from './phone-ui'
+import { copyTextToClipboard } from './spotify-setup'
 
 // Phone-side fetch debug log — captures every LRCLIB call so the user
 // can see what the API is returning when something doesn't work. Same
@@ -83,7 +99,7 @@ function escapeHtml(s: string): string {
   return s.replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!)
 }
 setLyricsLogger(pushFetchLog)
-import { clampTrackMs, lineWindow, lyricClockMs, parseLrc, pickLineIndex, trackEndMs, type LrcLine } from './lrc'
+import { clampTrackMs, lyricClockMs, parseLrc, pickLineIndex, trackEndMs, type LrcLine } from './lrc'
 import { trackKey, type NowPlayingTrack } from './now-playing'
 import {
   buildAuthorizeUrl,
@@ -189,25 +205,39 @@ app.innerHTML = `
 
       <div style="display:flex; gap:.5rem; margin-top:1rem;">
         <button id="load" type="button" style="flex:1; padding:.6rem; font-size:1rem; background:#232323; color:#fff; border:0; border-radius:4px; cursor:pointer;">Load lyrics</button>
-        <button id="play" type="button" style="flex:1; padding:.6rem; font-size:1rem; background:#1a8d3a; color:#fff; border:0; border-radius:4px; cursor:pointer;" disabled>▶ Play</button>
-        <button id="reset" type="button" style="padding:.6rem .9rem; font-size:1rem; background:#eee; color:#232323; border:0; border-radius:4px; cursor:pointer;" disabled>↺</button>
+        <button id="play" type="button" aria-disabled="true" title="Search or load a song first to start playback." style="flex:1; padding:.6rem; font-size:1rem; background:#1a8d3a; color:#fff; border:0; border-radius:4px; cursor:not-allowed; opacity:.45;">▶ Play</button>
+        <button id="reset" type="button" aria-disabled="true" title="Search or load a song first to restart playback." style="padding:.6rem .9rem; font-size:1rem; background:#eee; color:#232323; border:0; border-radius:4px; cursor:not-allowed; opacity:.45;">↺</button>
       </div>
+      <p id="playback-hint" style="font-size:.85rem; color:#555; margin:.65rem 0 0 0;">Search or load a song first to start playback.</p>
 
       <label style="display:block; font-size:.85rem; font-weight:600; margin:1rem 0 .25rem;">Offset compensation: <span id="offset-label">0</span> ms</label>
-      <input id="offset" type="range" min="-3000" max="3000" step="100" value="0" style="width:100%;" />
-      <p style="font-size:.75rem; color:#777; margin:.25rem 0 0 0;">Negative = lyrics show earlier. Positive = lyrics show later.</p>
+      <input id="offset" type="range" min="-3000" max="3000" step="100" value="0" disabled aria-disabled="true" title="Search or load a song first to adjust sync offset." style="width:100%; opacity:.45;" />
+      <p id="offset-hint" style="font-size:.75rem; color:#777; margin:.25rem 0 0 0;">Load a song first to adjust sync offset. Negative = lyrics show earlier. Positive = lyrics show later.</p>
     </section>
 
     <section style="background:#f5f5f5; padding:1rem 1.25rem; border-radius:8px; margin-bottom:1rem;">
       <h3 style="margin:0 0 .5rem 0; font-size:1rem;">Auto-detect</h3>
       <p style="margin:0 0 .75rem 0; font-size:.85rem; color:#555;">Optional. Connect Spotify to detect the song playing on any device and auto-fetch lyrics on every track change. Manual artist + title lookup works with no setup.</p>
 
+      <details id="spotify-setup" open style="margin:0 0 .85rem 0; background:#fff; border:1px solid #e2e2e2; border-radius:6px; padding:.65rem .8rem;">
+        <summary style="cursor:pointer; font-size:.9rem; font-weight:600;">Spotify Client ID setup</summary>
+        <ol style="margin:.6rem 0 0 1.1rem; padding:0; font-size:.82rem; color:#444; line-height:1.45;">
+          <li style="margin:0 0 .4rem 0;">Go to <a href="https://developer.spotify.com/dashboard" target="_blank" rel="noopener">developer.spotify.com/dashboard</a> and click <strong>Create app</strong> (a free Spotify account works).</li>
+          <li style="margin:0 0 .4rem 0;">Add this exact Redirect URI:
+            <div style="display:flex; gap:.4rem; align-items:stretch; margin-top:.35rem;">
+              <input id="spotify-redirect-uri" type="text" readonly aria-label="Spotify Redirect URI" style="flex:1; display:block; padding:.45rem .5rem; background:#f5f5f5; border:1px solid #ddd; border-radius:4px; font-size:.75rem; word-break:break-all; font-family: ui-monospace, monospace;" />
+              <button id="spotify-copy-redirect" type="button" style="padding:.45rem .7rem; cursor:pointer; background:#232323; color:#fff; border:0; border-radius:4px; white-space:nowrap;">Copy</button>
+            </div>
+          </li>
+          <li>Select <strong>Web API</strong> if prompted, save, open <strong>Settings</strong>, and copy the <strong>Client ID</strong> into the field below.</li>
+        </ol>
+      </details>
+
       <label style="display:block; font-size:.85rem; font-weight:600; margin-bottom:.25rem;">Spotify Client ID</label>
       <input id="spotify-client-id" type="text" placeholder="paste from developer.spotify.com/dashboard" style="width:100%; padding:.5rem; font-size:.95rem; box-sizing:border-box; font-family: ui-monospace, monospace;" />
-      <p style="font-size:.7rem; color:#777; margin:.25rem 0 .5rem 0;">One-time setup: create a free Spotify app, add this page's URL as a redirect URI, paste the Client ID here.</p>
       <div style="display:flex; gap:.5rem; margin: .5rem 0;">
         <button id="spotify-connect" type="button" style="padding:.5rem 1rem; cursor:pointer; background:#1DB954; color:#fff; border:0; border-radius:4px;">Connect Spotify</button>
-        <button id="spotify-disconnect" type="button" style="padding:.5rem 1rem; cursor:pointer; background:#eee; color:#232323; border:0; border-radius:4px;">Disconnect</button>
+        <button id="spotify-disconnect" type="button" aria-disabled="true" title="Spotify is not connected yet." style="padding:.5rem 1rem; cursor:not-allowed; background:#eee; color:#232323; border:0; border-radius:4px; opacity:.45;">Disconnect</button>
       </div>
       <p id="spotify-status" style="font-size:.75rem; color:#666; margin:0;">—</p>
 
@@ -256,6 +286,8 @@ const playBtn = app.querySelector<HTMLButtonElement>('#play')!
 const resetBtn = app.querySelector<HTMLButtonElement>('#reset')!
 const offsetSlider = app.querySelector<HTMLInputElement>('#offset')!
 const offsetLabel = app.querySelector<HTMLSpanElement>('#offset-label')!
+const playbackHintEl = app.querySelector<HTMLParagraphElement>('#playback-hint')!
+const offsetHintEl = app.querySelector<HTMLParagraphElement>('#offset-hint')!
 const status = app.querySelector<HTMLParagraphElement>('#status')!
 const preview = app.querySelector<HTMLPreElement>('#preview')!
 const autoDetectInput = app.querySelector<HTMLInputElement>('#auto-detect')!
@@ -264,17 +296,85 @@ const spotifyClientIdInput = app.querySelector<HTMLInputElement>('#spotify-clien
 const spotifyConnectBtn = app.querySelector<HTMLButtonElement>('#spotify-connect')!
 const spotifyDisconnectBtn = app.querySelector<HTMLButtonElement>('#spotify-disconnect')!
 const spotifyStatusEl = app.querySelector<HTMLParagraphElement>('#spotify-status')!
+const spotifySetupEl = app.querySelector<HTMLDetailsElement>('#spotify-setup')!
+const spotifyRedirectEl = app.querySelector<HTMLInputElement>('#spotify-redirect-uri')!
+const spotifyCopyBtn = app.querySelector<HTMLButtonElement>('#spotify-copy-redirect')!
+
+spotifyRedirectEl.value = redirectUri()
+
+function setButtonEnabled(button: HTMLButtonElement, enabled: boolean, disabledTitle: string): void {
+  button.setAttribute('aria-disabled', enabled ? 'false' : 'true')
+  button.title = enabled ? '' : disabledTitle
+  button.style.opacity = enabled ? '1' : '0.45'
+  button.style.cursor = enabled ? 'pointer' : 'not-allowed'
+}
+
+function syncSpotifyButtons(): void {
+  const connected = Boolean(spotifyTokens)
+  setButtonEnabled(spotifyDisconnectBtn, connected, 'Spotify is not connected yet.')
+  spotifySetupEl.open = shouldExpandSpotifySetup(spotifyClientIdInput.value, connected)
+}
+
+function syncPlaybackControls(): void {
+  const state = playbackControlState(Boolean(song))
+  setButtonEnabled(playBtn, !state.playDisabled, EMPTY_PLAYBACK_HINT)
+  setButtonEnabled(resetBtn, !state.restartDisabled, 'Search or load a song first to restart playback.')
+  offsetSlider.disabled = state.offsetDisabled
+  offsetSlider.setAttribute('aria-disabled', state.offsetDisabled ? 'true' : 'false')
+  offsetSlider.title = state.offsetDisabled ? 'Search or load a song first to adjust sync offset.' : ''
+  offsetSlider.style.opacity = state.offsetDisabled ? '0.45' : '1'
+  playbackHintEl.style.display = state.hint ? 'block' : 'none'
+  playbackHintEl.textContent = state.hint
+  offsetHintEl.textContent = state.offsetDisabled
+    ? 'Load a song first to adjust sync offset. Negative = lyrics show earlier. Positive = lyrics show later.'
+    : 'Negative = lyrics show earlier. Positive = lyrics show later.'
+}
+
+function explainEmptyPlayback(): void {
+  status.textContent = EMPTY_PLAYBACK_HINT
+  playbackHintEl.style.display = 'block'
+  playbackHintEl.textContent = EMPTY_PLAYBACK_HINT
+  // eslint-disable-next-line no-console
+  console.log(`[lyricsglow:ui-action] empty-playback hint=${EMPTY_PLAYBACK_HINT}`)
+}
+
+function logUiSnapshot(): void {
+  const state = playbackControlState(Boolean(song))
+  const redirect = encodeURIComponent(redirectUri())
+  // eslint-disable-next-line no-console
+  console.log(`[lyricsglow:ui] loaded=${song ? 1 : 0} play=${state.playDisabled ? 'disabled' : 'enabled'} restart=${state.restartDisabled ? 'disabled' : 'enabled'} offset=${state.offsetDisabled ? 'disabled' : 'enabled'} hint=${state.hint ? 1 : 0} spotifyGuide=${spotifySetupEl.open ? 1 : 0} copy=${spotifyCopyBtn ? 1 : 0} redirect=${redirect} connected=${spotifyTokens ? 1 : 0}`)
+}
 
 spotifyClientIdInput.addEventListener('change', async () => {
   spotifyClientId = spotifyClientIdInput.value.trim()
   await setSpotifyClientId(spotifyClientId)
+  syncSpotifyButtons()
+  logUiSnapshot()
+})
+
+spotifyCopyBtn.addEventListener('click', async () => {
+  const uri = redirectUri()
+  spotifyRedirectEl.value = uri
+  const ok = await copyTextToClipboard(uri)
+  if (!ok) {
+    spotifyRedirectEl.focus()
+    spotifyRedirectEl.select()
+  }
+  spotifyCopyBtn.textContent = ok ? 'Copied!' : 'Selected'
+  window.setTimeout(() => { spotifyCopyBtn.textContent = 'Copy' }, 1_500)
+  // eslint-disable-next-line no-console
+  console.log(`[lyricsglow:spotify-copy] ok=${ok ? 1 : 0} selected=${ok ? 0 : 1} uri=${encodeURIComponent(uri)}`)
 })
 
 spotifyConnectBtn.addEventListener('click', async () => {
   const id = spotifyClientIdInput.value.trim()
-  if (!id) {
-    spotifyStatusEl.textContent = 'Paste a Client ID first.'
+  const missing = spotifyConnectHint(id)
+  if (missing) {
+    spotifyStatusEl.textContent = missing
     spotifyStatusEl.style.color = '#c00'
+    spotifySetupEl.open = true
+    // eslint-disable-next-line no-console
+    console.log(`[lyricsglow:ui-action] spotify-connect-missing`)
     return
   }
   await setSpotifyClientId(id)
@@ -291,6 +391,14 @@ spotifyConnectBtn.addEventListener('click', async () => {
 })
 
 spotifyDisconnectBtn.addEventListener('click', async () => {
+  const blocked = spotifyDisconnectHint(Boolean(spotifyTokens))
+  if (blocked) {
+    spotifyStatusEl.textContent = blocked
+    spotifyStatusEl.style.color = '#c00'
+    // eslint-disable-next-line no-console
+    console.log(`[lyricsglow:ui-action] spotify-disconnect-idle`)
+    return
+  }
   spotifyTokens = null
   await setSpotifyTokens(null)
   await setSpotifyVerifier('')
@@ -302,6 +410,8 @@ spotifyDisconnectBtn.addEventListener('click', async () => {
     void setAutoDetect(false)
     stopAutoDetect()
   }
+  syncSpotifyButtons()
+  logUiSnapshot()
 })
 
 // --- timing ---
@@ -349,54 +459,21 @@ function durationMsFromTrack(durationSec: number | null, fallbackMs?: number | n
 // --- glasses render ---
 
 function renderGlassesText(): string {
-  const lines: string[] = []
-  if (!song) {
-    lines.push('Lyrics Glow')
-    lines.push('')
-    lines.push('Open the phone settings,')
-    lines.push('paste a song, then come back.')
-    return lines.join('\n')
-  }
-  // Header.
-  const headerArtist = song.artist || '(unknown artist)'
-  const headerTrack = song.track || '(unknown track)'
-  lines.push(`${headerArtist} — ${headerTrack}`)
-
-  if (song.lines.length === 0) {
-    // Plain-only fallback: no time-sync available.
-    lines.push('───────────────────────────')
-    lines.push('(no time-synced lyrics found)')
-    if (song.plainLyrics) {
-      const plain = song.plainLyrics.split('\n').slice(0, 6)
-      for (const l of plain) lines.push(l)
-    }
-    return lines.join('\n')
-  }
-
-  // Time-synced karaoke window. Negative offset looks ahead so lyrics show earlier.
-  const t = lyricClockMs(nowTrackMs(), offsetMs)
-  const baseIdx = pickLineIndex(song.lines, t)
-  const idx = Math.max(-1, Math.min(song.lines.length - 1, baseIdx + manualLineBias))
-  const window = lineWindow(song.lines, idx, 1, 2)
-  // window = [prev, current, next, next+1]
-  lines.push('───────────────────────────')
-  const [prev, current, next1, next2] = window
-  lines.push(prev?.text || ' ')
-  lines.push(`▶ ${current?.text || ' '}`)
-  lines.push(`  ${next1?.text || ' '}`)
-  lines.push(`  ${next2?.text || ' '}`)
-  // Footer with elapsed / total + state. Elapsed is clamped to the track end.
-  const tot = songEndMs()
-  const fmt = (ms: number): string => {
-    const s = Math.max(0, Math.floor(ms / 1000))
-    const mm = Math.floor(s / 60)
-    const ss = (s % 60).toString().padStart(2, '0')
-    return `${mm}:${ss}`
-  }
-  const tag = isPlaying ? '▶' : '❙❙'
-  lines.push('')
-  lines.push(`${tag} ${fmt(Math.max(0, t))} / ${fmt(tot)}`)
-  return lines.join('\n')
+  return renderGlassesLayout({
+    song: song
+      ? {
+        artist: song.artist,
+        track: song.track,
+        lines: song.lines,
+        plainLyrics: song.plainLyrics,
+      }
+      : null,
+    playing: isPlaying,
+    trackMs: nowTrackMs(),
+    offsetMs,
+    lineBias: manualLineBias,
+    durationMs: song ? songEndMs() : null,
+  })
 }
 
 async function paint(): Promise<void> {
@@ -408,19 +485,24 @@ async function paint(): Promise<void> {
   // moment. The render-side dedupe (`lastRenderedKey`) prevents redundant BLE
   // writes when the visible content hasn't changed.
   // eslint-disable-next-line no-console
-  console.log(`[lyricsglow:state] line=${idxBase} bias=${manualLineBias} playing=${isPlaying ? 1 : 0} loaded=${song ? 1 : 0} offset=${offsetMs} t=${Math.round(t)} plain=${plain} track=${trackSlug}`)
+  console.log(`[lyricsglow:state] line=${idxBase} bias=${manualLineBias} playing=${isPlaying ? 1 : 0} loaded=${song ? 1 : 0} offset=${offsetMs} t=${Math.round(t)} plain=${plain} track=${trackSlug} hint=${glassesHintToken(Boolean(song), isPlaying)}`)
   const text = renderGlassesText()
   const key = `${text}`
   if (key === lastRenderedKey) return
   lastRenderedKey = key
   preview.textContent = text
+  // eslint-disable-next-line no-console
+  console.log(`[lyricsglow:glasses] hint=${glassesControlHint(Boolean(song), isPlaying)}`)
   if (even) await even.render(text)
 }
 
 // --- input handlers ---
 
 function onTap(_source: InputSource): void {
-  if (!song) return
+  if (!song) {
+    explainEmptyPlayback()
+    return
+  }
   setPlaying(!isPlaying)
 }
 
@@ -552,8 +634,8 @@ async function applyLoadedTrack(track: LrclibTrack, source: 'manual' | 'search')
   manualLineBias = 0
   isPlaying = false
   playBtn.textContent = '▶ Play'
-  playBtn.disabled = false
-  resetBtn.disabled = false
+  syncPlaybackControls()
+  logUiSnapshot()
   if (lrcLines.length === 0) {
     status.textContent = `Loaded plain lyrics only — ${song.plainLyrics?.split('\n').length ?? 0} lines (no time-sync).`
   } else {
@@ -567,8 +649,9 @@ async function applyLoadedTrack(track: LrclibTrack, source: 'manual' | 'search')
 async function loadFromInputs(): Promise<void> {
   const artist = artistInput.value.trim()
   const track = trackInput.value.trim()
-  if (!artist || !track) {
-    status.textContent = 'Need both artist and title.'
+  const missing = loadLyricsHint(artist, track)
+  if (missing) {
+    status.textContent = missing
     return
   }
   status.textContent = `Looking up “${track}” by ${artist}…`
@@ -661,8 +744,21 @@ function clearSongSearch(): void {
 }
 
 loadBtn.addEventListener('click', () => { void loadFromInputs() })
-playBtn.addEventListener('click', () => { setPlaying(!isPlaying) })
-resetBtn.addEventListener('click', resetPlayback)
+playBtn.addEventListener('click', () => {
+  if (!song) {
+    explainEmptyPlayback()
+    return
+  }
+  setPlaying(!isPlaying)
+})
+resetBtn.addEventListener('click', () => {
+  if (!song) {
+    explainEmptyPlayback()
+    status.textContent = 'Search or load a song first to restart playback.'
+    return
+  }
+  resetPlayback()
+})
 
 songSearchInput.addEventListener('input', () => {
   syncSearchClearButton()
@@ -684,6 +780,15 @@ songSearchInput.addEventListener('keydown', event => {
   if (searchDebounceTimer) {
     clearTimeout(searchDebounceTimer)
     searchDebounceTimer = null
+  }
+  const short = searchQueryHint(songSearchInput.value)
+  if (short) {
+    setSearchStatus(short)
+    return
+  }
+  if (!songSearchInput.value.trim()) {
+    setSearchStatus('Type a song or artist to search.')
+    return
   }
   void runSongSearch()
 })
@@ -707,6 +812,12 @@ if (fetchLogClearBtn) fetchLogClearBtn.addEventListener('click', () => { fetchLo
 if (fetchLogRefreshBtn) fetchLogRefreshBtn.addEventListener('click', () => renderFetchLog())
 renderFetchLog()
 offsetSlider.addEventListener('input', () => {
+  if (!song) {
+    offsetSlider.value = String(offsetMs)
+    explainEmptyPlayback()
+    status.textContent = 'Search or load a song first to adjust sync offset.'
+    return
+  }
   offsetMs = parseInt(offsetSlider.value, 10) || 0
   offsetLabel.textContent = String(offsetMs)
   void setOffsetMs(offsetMs)
@@ -721,11 +832,11 @@ function clearLoadedSong(reason: string): void {
   pausedAtMs = 0
   startedAtMs = Date.now()
   manualLineBias = 0
-  playBtn.disabled = true
-  resetBtn.disabled = true
   playBtn.textContent = '▶ Play'
+  syncPlaybackControls()
   status.textContent = reason
   lastRenderedKey = ''
+  logUiSnapshot()
   void paint()
 }
 
@@ -773,8 +884,8 @@ async function loadFromTrack(
   manualLineBias = 0
   isPlaying = true
   playBtn.textContent = '❙❙ Pause'
-  playBtn.disabled = false
-  resetBtn.disabled = false
+  syncPlaybackControls()
+  logUiSnapshot()
   artistInput.value = artist
   trackInput.value = track
   if (!renderTimer) renderTimer = setInterval(() => void paint(), RENDER_TICK_MS)
@@ -908,7 +1019,7 @@ autoDetectInput.addEventListener('change', () => {
     autoDetectInput.checked = false
     autoDetectOn = false
     void setAutoDetect(false)
-    autoDetectStatus = 'Connect Spotify first.'
+    autoDetectStatus = EMPTY_AUTODETECT_HINT
     autoStatus.textContent = autoDetectStatus
     return
   }
@@ -965,6 +1076,7 @@ async function bootstrap(): Promise<void> {
         await setSpotifyVerifier('')
         spotifyStatusEl.textContent = 'Connected ✓'
         spotifyStatusEl.style.color = '#1a8d3a'
+        syncSpotifyButtons()
       } catch (err) {
         const msg = err instanceof Error ? err.message : String(err)
         spotifyStatusEl.textContent = `Connect failed: ${msg.slice(0, 100)}`
@@ -976,7 +1088,11 @@ async function bootstrap(): Promise<void> {
   if (spotifyTokens) {
     spotifyStatusEl.textContent = 'Connected ✓'
     spotifyStatusEl.style.color = '#1a8d3a'
+  } else if (!spotifyStatusEl.textContent || spotifyStatusEl.textContent === '—') {
+    spotifyStatusEl.textContent = 'Not connected. Use the setup steps above to get a Client ID.'
   }
+  syncSpotifyButtons()
+  syncPlaybackControls()
 
   autoDetectOn = await getAutoDetect()
   autoDetectInput.checked = autoDetectOn
@@ -1004,6 +1120,7 @@ async function bootstrap(): Promise<void> {
       }
       spotifyStatusEl.textContent = 'Connected ✓'
       spotifyStatusEl.style.color = '#1a8d3a'
+      syncSpotifyButtons()
     }
     if (e2e.get('autodetect') === '1' && canEnableAutoDetect(Boolean(spotifyTokens))) {
       autoDetectOn = true
@@ -1021,14 +1138,18 @@ async function bootstrap(): Promise<void> {
   }
 
   if (!even) {
-    status.textContent = 'Running outside the Even runtime — browser preview only.'
+    status.textContent = song
+      ? 'Running outside the Even runtime — browser preview only.'
+      : EMPTY_PLAYBACK_HINT
+    logUiSnapshot()
     await paint()
     await maybeE2eAutoload(e2e)
     await maybeE2eSearch(e2e)
+    await maybeE2eUi(e2e)
     return
   }
 
-  status.textContent = 'Glasses connected. Load a song to begin.'
+  status.textContent = song ? 'Glasses connected.' : EMPTY_PLAYBACK_HINT
   even.onTap(onTap)
   even.onSwipe(onSwipe)
   even.onDoubleTap(onDoubleTap)
@@ -1039,9 +1160,11 @@ async function bootstrap(): Promise<void> {
   // log emits regular ticks the regression script can latch onto.
   if (!renderTimer) renderTimer = setInterval(() => void paint(), RENDER_TICK_MS)
 
+  logUiSnapshot()
   await paint()
   await maybeE2eAutoload(e2e)
   await maybeE2eSearch(e2e)
+  await maybeE2eUi(e2e)
 }
 
 async function maybeE2eAutoload(e2e: URLSearchParams | null): Promise<void> {
@@ -1049,6 +1172,22 @@ async function maybeE2eAutoload(e2e: URLSearchParams | null): Promise<void> {
   artistInput.value = e2e.get('artist') ?? ''
   trackInput.value = e2e.get('track') ?? ''
   await loadFromInputs()
+}
+
+async function maybeE2eUi(e2e: URLSearchParams | null): Promise<void> {
+  if (!e2e || e2e.get('e2e') !== '1') return
+  if (e2e.get('clickPlay') === '1') playBtn.click()
+  if (e2e.get('clickRestart') === '1') resetBtn.click()
+  if (e2e.get('clickDisconnect') === '1') spotifyDisconnectBtn.click()
+  if (e2e.get('clickConnect') === '1') spotifyConnectBtn.click()
+  if (e2e.get('copyRedirect') === '1') {
+    spotifyCopyBtn.click()
+    await new Promise(resolve => setTimeout(resolve, 200))
+  }
+  if (e2e.get('toggleAutodetect') === '1') {
+    autoDetectInput.checked = true
+    autoDetectInput.dispatchEvent(new Event('change', { bubbles: true }))
+  }
 }
 
 async function maybeE2eSearch(e2e: URLSearchParams | null): Promise<void> {
