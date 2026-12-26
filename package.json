@@ -16,6 +16,8 @@
     "test:watch": "vitest",
     "test:e2e": "node scripts/run-e2e.mjs",
     "test:e2e:scenario": "node scripts/regression.mjs",
+    "test:live": "node scripts/run-live.mjs",
+    "test:live:scenario": "node scripts/live-system.mjs",
     "test:backends": "node scripts/test-backends.mjs"
   },
   "devDependencies": {
