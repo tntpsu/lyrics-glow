@@ -56,52 +56,9 @@ import {
 } from './phone-ui'
 import { copyTextToClipboard } from './spotify-setup'
 
-// Phone-side fetch debug log — captures every LRCLIB call so the user
-// can see what the API is returning when something doesn't work. Same
-// pattern as Glance v0.5.1 / Cue v0.3.4. Capped, in-memory only.
-const FETCH_LOG_CAP = 50
-const fetchLog: LyricsFetchLog[] = []
-function pushFetchLog(entry: LyricsFetchLog): void {
-  fetchLog.unshift(entry)
-  if (fetchLog.length > FETCH_LOG_CAP) fetchLog.length = FETCH_LOG_CAP
-  renderFetchLog()
-}
-function fmtAgo(ts: number): string {
-  const sec = Math.round((Date.now() - ts) / 1000)
-  if (sec < 60) return `${sec}s ago`
-  if (sec < 3600) return `${Math.round(sec / 60)}m ago`
-  return `${Math.round(sec / 3600)}h ago`
-}
-function renderFetchLog(): void {
-  const el = document.getElementById('fetch-log')
-  if (!el) return
-  if (fetchLog.length === 0) {
-    el.innerHTML = '<div style="color:#7b7b7b;">No fetches yet.</div>'
-    return
-  }
-  el.innerHTML = fetchLog
-    .map(e => {
-      const status = e.ok
-        ? `<span style="color:#2a2;">${e.status ?? '?'}</span>`
-        : `<span style="color:#c00;">${e.status ?? 'NET'}</span>`
-      const url = e.url.length > 80 ? e.url.slice(0, 77) + '…' : e.url
-      const err = e.error ? `<div style="color:#c00; margin-top:.15rem;">↳ ${escapeHtml(e.error)}</div>` : ''
-      return `<div style="padding:.35rem 0; border-bottom:1px solid #f0f0f0;">
-        <div style="display:flex; gap:.5rem; align-items:center;">
-          <span style="color:#999; min-width:6em;">${fmtAgo(e.ts)}</span>
-          ${status}
-          <span style="color:#555;">${e.via} ${e.ms}ms</span>
-        </div>
-        <div style="color:#232323; word-break:break-all;">${escapeHtml(url)}</div>
-        ${err}
-      </div>`
-    })
-    .join('')
-}
 function escapeHtml(s: string): string {
   return s.replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!)
 }
-setLyricsLogger(pushFetchLog)
 import { clampTrackMs, lyricClockMs, parseLrc, pickLineIndex, trackEndMs, type LrcLine } from './lrc'
 import { trackKey, type NowPlayingTrack } from './now-playing'
 import {
@@ -131,7 +88,6 @@ import {
   setSpotifyVerifier,
   setStorageBridge,
 } from './storage'
-import { setLyricsLogger, type LyricsFetchLog } from './lrclib'
 
 const RENDER_TICK_MS = 250
 const NOW_PLAYING_POLL_MS = 3_000 // Spotify poll cadence in auto-detect mode
@@ -226,7 +182,7 @@ app.innerHTML = `
       <details id="spotify-setup" open style="margin:0 0 .85rem 0; background:#fff; border:1px solid #e2e2e2; border-radius:6px; padding:.65rem .8rem;">
         <summary style="cursor:pointer; font-size:.9rem; font-weight:600;">Spotify Client ID setup</summary>
         <ol style="margin:.6rem 0 0 1.1rem; padding:0; font-size:.82rem; color:#444; line-height:1.45;">
-          <li style="margin:0 0 .4rem 0;">Go to <a href="https://developer.spotify.com/dashboard" target="_blank" rel="noopener">developer.spotify.com/dashboard</a> and click <strong>Create app</strong> (a free Spotify account works).</li>
+          <li style="margin:0 0 .4rem 0;">Go to developer.spotify.com/dashboard and click <strong>Create app</strong> (a free Spotify account works).</li>
           <li style="margin:0 0 .4rem 0;">Add this exact Redirect URI:
             <div style="display:flex; gap:.4rem; align-items:stretch; margin-top:.35rem;">
               <input id="spotify-redirect-uri" type="text" readonly aria-label="Spotify Redirect URI" style="flex:1; display:block; padding:.45rem .5rem; background:#f5f5f5; border:1px solid #ddd; border-radius:4px; font-size:.75rem; word-break:break-all; font-family: ui-monospace, monospace;" />
@@ -267,17 +223,7 @@ app.innerHTML = `
       </ul>
     </details>
 
-    <details style="margin-top:1rem;">
-      <summary style="cursor:pointer; color:#232323;">Recent fetches (debug)</summary>
-      <p style="color:#7b7b7b; font-size:.85em; margin:.5rem 0;">Last 50 calls to LRCLIB with status, latency, error.</p>
-      <div style="display:flex; gap:.5rem; margin-bottom:.5rem;">
-        <button id="fetch-log-clear" type="button" style="padding:.35rem .7rem; cursor:pointer; background:#eee;">Clear</button>
-        <button id="fetch-log-refresh" type="button" style="padding:.35rem .7rem; cursor:pointer; background:#eee;">Refresh</button>
-      </div>
-      <div id="fetch-log" style="max-width:720px; max-height:280px; overflow-y:auto; font-family: ui-monospace, monospace; font-size:.8em; border:1px solid #ddd; padding:.5rem;"></div>
-    </details>
-
-    <p style="font-size:.75rem; color:#999; margin-top:1.5rem;">Lyrics: <a href="https://lrclib.net" target="_blank" rel="noopener">LRCLIB</a> (community-maintained, no account).</p>
+    <p style="font-size:.75rem; color:#999; margin-top:1.5rem;">Lyrics: LRCLIB (lrclib.net), community-maintained, no account.</p>
   </main>
 `
 
@@ -849,12 +795,6 @@ searchResultsEl.addEventListener('click', event => {
   if (hit) void loadFromSearchHit(hit)
 })
 
-// Wire fetch-log debug panel buttons (DOM elements added in v0.2.1)
-const fetchLogClearBtn = document.getElementById('fetch-log-clear') as HTMLButtonElement | null
-const fetchLogRefreshBtn = document.getElementById('fetch-log-refresh') as HTMLButtonElement | null
-if (fetchLogClearBtn) fetchLogClearBtn.addEventListener('click', () => { fetchLog.length = 0; renderFetchLog() })
-if (fetchLogRefreshBtn) fetchLogRefreshBtn.addEventListener('click', () => renderFetchLog())
-renderFetchLog()
 offsetSlider.addEventListener('input', () => {
   if (!song) {
     offsetSlider.value = String(offsetMs)
