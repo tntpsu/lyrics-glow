@@ -18,6 +18,7 @@ npm run deploy                # build + pack
 npm test                      # vitest (83 tests)
 npm run sim                   # simulator on :9898 (launched by path; npx evenhub-simulator 404s)
 npm run test:e2e              # mock-backed simulator regression (70 checks)
+npm run test:live             # built app + real lrclib.net in evenhub-simulator (on demand)
 npx evenhub upload lyrics-glow.ehpk -m "<changelog>"   # CLI 0.2.0; one-time `evenhub login` from a real Terminal
 npm run test:backends         # live integration tests against LRCLIB
 npx evenhub qr --url http://<lan-ip>:<port>

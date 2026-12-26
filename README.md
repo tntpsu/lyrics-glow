@@ -67,6 +67,7 @@ npm test             # Vitest unit tests (83 passing)
 npm run test:watch   # Vitest watch mode
 npm run sim          # simulator on :9898 against the dev server
 npm run test:e2e     # Mock-backed simulator suite (70 passing; starts mock + Vite + sim)
+npm run test:live    # Live LRCLIB + built app in evenhub-simulator (needs a display, xdotool, tesseract, ImageMagick)
 npx evenhub upload lyrics-glow.ehpk -m "<changelog>"   # CLI 0.2.0, after a one-time evenhub login from a real Terminal
 ```
 
@@ -96,6 +97,11 @@ npm run dev & npm run sim
 | `scripts/regression.mjs` | Simulator scenarios (smoke, karaoke, plain/error lyrics, search fallback, one-tap song search, 429/timeout, Spotify auto-detect) |
 | `scripts/mock-backends.mjs` | Local LRCLIB + Spotify mock used by `npm run test:e2e` |
 | `scripts/run-e2e.mjs` | Boots mock, Vite, and the simulator, then runs every e2e scenario |
+| `scripts/run-live.mjs` | Builds the app, serves `dist/`, and runs live LRCLIB simulator flows |
+| `scripts/live-system.mjs` | Live customer flows: search, manual load, not-found |
+| `scripts/live-phone.mjs` | xdotool + OCR driver for the simulator phone webview |
+
+Tests run in three layers: `npm run test:e2e` is the mocked, deterministic PR CI suite; `npm run test:live` drives the built app in `evenhub-simulator` against real `https://lrclib.net` (on demand, see `TESTS.md`); physical-device checks cover Spotify OAuth inside the Even Hub WebView plus BLE/hardware.
 
 ## Privacy
 
