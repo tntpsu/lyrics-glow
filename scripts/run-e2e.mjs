@@ -136,6 +136,7 @@ async function main() {
     ['song-search-empty', e2eUrl({ search: 'no such song xyz', searchEnter: '1' })],
     ['song-search-rate', e2eUrl({ search: 'rate query', searchEnter: '1' })],
     ['song-search-timeout', e2eUrl({ search: 'timeout query', searchEnter: '1', timeoutMs: '800' })],
+    ['spotify-setup', e2eUrl({ clickPlay: '1', clickRestart: '1', clickDisconnect: '1', clickConnect: '1', copyRedirect: '1' })],
     ['autodetect', e2eUrl({
       autodetect: '1',
       spotify: `${MOCK_BASE}/v1`,
