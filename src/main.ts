@@ -39,11 +39,13 @@ import {
 import {
   glassesControlHint,
   glassesHintToken,
+  glassesIdleMode,
   renderGlassesText as renderGlassesLayout,
 } from './glasses'
 import {
   EMPTY_AUTODETECT_HINT,
-  EMPTY_PLAYBACK_HINT,
+  emptyPlaybackHint,
+  isEmptyPlaybackHint,
   loadLyricsHint,
   playbackControlState,
   playbackStatusHint,
@@ -329,9 +331,27 @@ function syncSpotifyButtons(): void {
   spotifySetupEl.open = shouldExpandSpotifySetup(spotifyClientIdInput.value, connected)
 }
 
+function idlePlaybackContext(): { autoDetect: boolean; spotifyConnected: boolean } {
+  return { autoDetect: autoDetectOn, spotifyConnected: Boolean(spotifyTokens) }
+}
+
+function currentEmptyHint(): string {
+  return emptyPlaybackHint(idlePlaybackContext())
+}
+
+function syncIdlePresentation(): void {
+  syncPlaybackControls()
+  if (!song && isEmptyPlaybackHint(status.textContent)) {
+    status.textContent = currentEmptyHint()
+  }
+  lastRenderedKey = ''
+  logUiSnapshot()
+  void paint()
+}
+
 function syncPlaybackControls(): void {
-  const state = playbackControlState(Boolean(song))
-  setButtonEnabled(playBtn, !state.playDisabled, EMPTY_PLAYBACK_HINT)
+  const state = playbackControlState(Boolean(song), idlePlaybackContext())
+  setButtonEnabled(playBtn, !state.playDisabled, currentEmptyHint())
   setButtonEnabled(resetBtn, !state.restartDisabled, 'Search or load a song first to restart playback.')
   offsetSlider.disabled = state.offsetDisabled
   offsetSlider.setAttribute('aria-disabled', state.offsetDisabled ? 'true' : 'false')
@@ -342,7 +362,7 @@ function syncPlaybackControls(): void {
   offsetHintEl.textContent = state.offsetDisabled
     ? 'Load a song first to adjust sync offset. Negative = lyrics show earlier. Positive = lyrics show later.'
     : 'Negative = lyrics show earlier. Positive = lyrics show later.'
-  if (song && status.textContent === EMPTY_PLAYBACK_HINT) {
+  if (song && isEmptyPlaybackHint(status.textContent)) {
     status.textContent = even
       ? 'Glasses connected.'
       : 'Running outside the Even runtime — browser preview only.'
@@ -350,18 +370,20 @@ function syncPlaybackControls(): void {
 }
 
 function explainEmptyPlayback(): void {
-  status.textContent = EMPTY_PLAYBACK_HINT
+  const hint = currentEmptyHint()
+  status.textContent = hint
   playbackHintEl.style.display = 'block'
-  playbackHintEl.textContent = EMPTY_PLAYBACK_HINT
+  playbackHintEl.textContent = hint
   // eslint-disable-next-line no-console
-  console.log(`[lyricsglow:ui-action] empty-playback hint=${EMPTY_PLAYBACK_HINT}`)
+  console.log(`[lyricsglow:ui-action] empty-playback hint=${hint}`)
 }
 
 function logUiSnapshot(): void {
-  const state = playbackControlState(Boolean(song))
+  const state = playbackControlState(Boolean(song), idlePlaybackContext())
   const redirect = encodeURIComponent(redirectUri())
+  const hintText = encodeURIComponent(state.hint)
   // eslint-disable-next-line no-console
-  console.log(`[lyricsglow:ui] loaded=${song ? 1 : 0} play=${state.playDisabled ? 'disabled' : 'enabled'} restart=${state.restartDisabled ? 'disabled' : 'enabled'} offset=${state.offsetDisabled ? 'disabled' : 'enabled'} hint=${state.hint ? 1 : 0} statusHint=${status.textContent === EMPTY_PLAYBACK_HINT ? 1 : 0} spotifyGuide=${spotifySetupEl.open ? 1 : 0} copy=${spotifyCopyBtn ? 1 : 0} redirect=${redirect} connected=${spotifyTokens ? 1 : 0}`)
+  console.log(`[lyricsglow:ui] loaded=${song ? 1 : 0} play=${state.playDisabled ? 'disabled' : 'enabled'} restart=${state.restartDisabled ? 'disabled' : 'enabled'} offset=${state.offsetDisabled ? 'disabled' : 'enabled'} hint=${state.hint ? 1 : 0} hintText=${hintText} statusHint=${isEmptyPlaybackHint(status.textContent) ? 1 : 0} auto=${autoDetectOn ? 1 : 0} idle=${glassesIdleMode(idlePlaybackContext())} spotifyGuide=${spotifySetupEl.open ? 1 : 0} copy=${spotifyCopyBtn ? 1 : 0} redirect=${redirect} connected=${spotifyTokens ? 1 : 0}`)
 }
 
 spotifyClientIdInput.addEventListener('change', async () => {
@@ -430,7 +452,7 @@ spotifyDisconnectBtn.addEventListener('click', async () => {
     stopAutoDetect()
   }
   syncSpotifyButtons()
-  logUiSnapshot()
+  syncIdlePresentation()
 })
 
 // --- timing ---
@@ -492,6 +514,8 @@ function renderGlassesText(): string {
     offsetMs,
     lineBias: manualLineBias,
     durationMs: song ? songEndMs() : null,
+    autoDetect: autoDetectOn,
+    spotifyConnected: Boolean(spotifyTokens),
   })
 }
 
@@ -512,7 +536,7 @@ async function paint(): Promise<void> {
   preview.textContent = text
   fitPreviewFont()
   // eslint-disable-next-line no-console
-  console.log(`[lyricsglow:glasses] hint=${glassesControlHint(Boolean(song), isPlaying)}`)
+  console.log(`[lyricsglow:glasses] hint=${glassesControlHint(Boolean(song), isPlaying, idlePlaybackContext())}`)
   if (even) await even.render(text)
 }
 
@@ -1042,6 +1066,7 @@ autoDetectInput.addEventListener('change', () => {
     void setAutoDetect(false)
     autoDetectStatus = EMPTY_AUTODETECT_HINT
     autoStatus.textContent = autoDetectStatus
+    syncIdlePresentation()
     return
   }
   autoDetectOn = wantOn
@@ -1051,6 +1076,9 @@ autoDetectInput.addEventListener('change', () => {
   } else {
     stopAutoDetect()
   }
+  // eslint-disable-next-line no-console
+  console.log(`[lyricsglow:ui-action] autodetect ${autoDetectOn ? 'on' : 'off'} connected=${spotifyTokens ? 1 : 0}`)
+  syncIdlePresentation()
 })
 
 // --- bootstrap ---
@@ -1170,11 +1198,13 @@ async function bootstrap(): Promise<void> {
     void setAutoDetect(false)
     autoStatus.textContent = 'Connect Spotify to enable auto-detect.'
   }
+  syncPlaybackControls()
 
   if (!even) {
     status.textContent = playbackStatusHint(
       Boolean(song),
       'Running outside the Even runtime — browser preview only.',
+      idlePlaybackContext(),
     )
     logUiSnapshot()
     await paint()
@@ -1184,7 +1214,7 @@ async function bootstrap(): Promise<void> {
     return
   }
 
-  status.textContent = playbackStatusHint(Boolean(song), 'Glasses connected.')
+  status.textContent = playbackStatusHint(Boolean(song), 'Glasses connected.', idlePlaybackContext())
   even.onTap(onTap)
   even.onSwipe(onSwipe)
   even.onDoubleTap(onDoubleTap)
@@ -1239,6 +1269,14 @@ async function maybeE2eUi(e2e: URLSearchParams | null): Promise<void> {
   }
   if (e2e.get('toggleAutodetect') === '1') {
     autoDetectInput.checked = true
+    autoDetectInput.dispatchEvent(new Event('change', { bubbles: true }))
+  }
+  if (e2e.get('idleToggle') === '1') {
+    await new Promise(resolve => setTimeout(resolve, 900))
+    autoDetectInput.checked = true
+    autoDetectInput.dispatchEvent(new Event('change', { bubbles: true }))
+    await new Promise(resolve => setTimeout(resolve, 900))
+    autoDetectInput.checked = false
     autoDetectInput.dispatchEvent(new Event('change', { bubbles: true }))
   }
 }

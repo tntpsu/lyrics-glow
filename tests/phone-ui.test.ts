@@ -2,9 +2,13 @@ import { describe, expect, it } from 'vitest'
 import {
   EMPTY_LOAD_HINT,
   EMPTY_PLAYBACK_HINT,
+  EMPTY_PLAYBACK_HINT_CONNECT,
+  EMPTY_PLAYBACK_HINT_SPOTIFY,
   EMPTY_SEARCH_HINT,
   EMPTY_SPOTIFY_CONNECT_HINT,
   EMPTY_SPOTIFY_DISCONNECT_HINT,
+  emptyPlaybackHint,
+  isEmptyPlaybackHint,
   loadLyricsHint,
   playbackControlState,
   playbackStatusHint,
@@ -34,8 +38,39 @@ describe('playbackControlState', () => {
     })
   })
 
+  it('asks the user to play Spotify when auto-detect is on and connected', () => {
+    expect(playbackControlState(false, { autoDetect: true, spotifyConnected: true })).toEqual({
+      playDisabled: true,
+      restartDisabled: true,
+      offsetDisabled: true,
+      hint: EMPTY_PLAYBACK_HINT_SPOTIFY,
+    })
+    expect(emptyPlaybackHint({ autoDetect: true, spotifyConnected: true })).toBe(EMPTY_PLAYBACK_HINT_SPOTIFY)
+  })
+
+  it('asks the user to connect Spotify when auto-detect is on but disconnected', () => {
+    expect(playbackControlState(false, { autoDetect: true, spotifyConnected: false }).hint).toBe(
+      EMPTY_PLAYBACK_HINT_CONNECT,
+    )
+  })
+
+  it('hides the empty-state hint after lyrics load even if auto-detect stays on', () => {
+    expect(playbackControlState(true, { autoDetect: true, spotifyConnected: true })).toEqual({
+      playDisabled: false,
+      restartDisabled: false,
+      offsetDisabled: false,
+      hint: '',
+    })
+  })
+
   it('hides the empty-state status after search, manual, or Spotify auto-detect load', () => {
     expect(playbackStatusHint(false, 'Glasses connected.')).toBe(EMPTY_PLAYBACK_HINT)
+    expect(playbackStatusHint(false, 'Glasses connected.', { autoDetect: true, spotifyConnected: true })).toBe(
+      EMPTY_PLAYBACK_HINT_SPOTIFY,
+    )
+    expect(playbackStatusHint(false, 'Glasses connected.', { autoDetect: true, spotifyConnected: false })).toBe(
+      EMPTY_PLAYBACK_HINT_CONNECT,
+    )
     expect(playbackStatusHint(true, 'Loaded 12 time-synced lines. Tap glasses (or Play) to start.')).toBe(
       'Loaded 12 time-synced lines. Tap glasses (or Play) to start.',
     )
@@ -43,6 +78,9 @@ describe('playbackControlState', () => {
       'Auto-loaded: White Christmas — Bing Crosby',
     )
     expect(playbackStatusHint(true, 'Auto-loaded: White Christmas — Bing Crosby')).not.toBe(EMPTY_PLAYBACK_HINT)
+    expect(isEmptyPlaybackHint(EMPTY_PLAYBACK_HINT)).toBe(true)
+    expect(isEmptyPlaybackHint(EMPTY_PLAYBACK_HINT_SPOTIFY)).toBe(true)
+    expect(isEmptyPlaybackHint('Glasses connected.')).toBe(false)
   })
 })
 

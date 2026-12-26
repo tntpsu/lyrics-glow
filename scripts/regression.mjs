@@ -7,7 +7,7 @@
 //   - scripts/mock-backends.mjs for song-loaded / auto-detect scenarios
 //
 // `npm run test:e2e` starts those processes via scripts/run-e2e.mjs.
-// Pass --scenario=smoke|karaoke|plain|missing|error|search|rate|timeout|song-search|song-search-empty|song-search-rate|song-search-timeout|spotify-setup|oauth-reload|autodetect to run one slice.
+// Pass --scenario=smoke|karaoke|plain|missing|error|search|rate|timeout|song-search|song-search-empty|song-search-rate|song-search-timeout|spotify-setup|oauth-reload|spotify-idle|autodetect to run one slice.
 
 const SIM_BASE = process.env.SIM_BASE || 'http://127.0.0.1:9898'
 const MOCK_BASE = process.env.MOCK_BASE || 'http://127.0.0.1:8791'
@@ -493,6 +493,46 @@ async function runOauthReload() {
   check('contextual menu still works after the OAuth reload', later !== null, later?.message ?? 'no offset=0 tick')
 }
 
+async function runSpotifyIdle() {
+  console.log('Scenario: Spotify idle copy while auto-detect is toggled')
+  await bootLatch()
+  await mockControl({ resetCounts: true, playing: false, track: '', artist: '', positionMs: 0, missingResolved: false, forceError: false })
+
+  const idle = await waitForState(m => m.includes('loaded=0') && m.includes('hint=load'), { label: 'manual idle before auto-detect' })
+  check('spotify-idle boots with no song loaded', idle.message.includes('loaded=0'), idle.message)
+
+  const manualGlasses = await waitForLog('[lyricsglow:glasses] hint=Load a song on phone', { label: 'manual idle glasses hint', timeoutMs: 5_000 }).catch(() => null)
+  check('manual idle glasses text says Load a song on phone', manualGlasses !== null, manualGlasses?.message ?? 'no manual idle glasses hint')
+
+  const manualUi = await waitForLog('hintText=Search%20or%20load%20a%20song%20first%20to%20start%20playback.', { label: 'manual empty phone hint', timeoutMs: 5_000 }).catch(() => null)
+  check('manual idle phone hint asks to search or load a song', Boolean(manualUi?.message?.includes('auto=0') && manualUi?.message?.includes('idle=load')), manualUi?.message ?? 'no manual ui snapshot')
+
+  const turnedOn = await waitForLog('[lyricsglow:ui-action] autodetect on', { label: 'auto-detect toggled on', timeoutMs: 8_000 }).catch(() => null)
+  check('enabling auto-detect with Spotify connected is accepted', Boolean(turnedOn?.message?.includes('connected=1')), turnedOn?.message ?? 'no autodetect on log')
+
+  const spotifyGlasses = await waitForLog('[lyricsglow:glasses] hint=Play a song on Spotify', { label: 'spotify idle glasses hint', timeoutMs: 5_000 }).catch(() => null)
+  check('enabling auto-detect updates the glasses idle screen', spotifyGlasses !== null, spotifyGlasses?.message ?? 'no spotify idle glasses hint')
+
+  const spotifyUi = await waitForLog('hintText=Play%20a%20song%20on%20Spotify', { label: 'spotify empty phone hint', timeoutMs: 5_000 }).catch(() => null)
+  check('enabling auto-detect updates the phone empty-state hint', Boolean(spotifyUi?.message?.includes('auto=1') && spotifyUi?.message?.includes('idle=spotify') && spotifyUi?.message?.includes('connected=1')), spotifyUi?.message ?? 'no spotify ui snapshot')
+
+  const turnedOff = await waitForLog('[lyricsglow:ui-action] autodetect off', { label: 'auto-detect toggled off', timeoutMs: 8_000 }).catch(() => null)
+  check('disabling auto-detect is accepted', turnedOff !== null, turnedOff?.message ?? 'no autodetect off log')
+
+  const afterOff = await waitForState(m => m.includes('loaded=0') && m.includes('hint=load'), { label: 'idle after auto-detect off', timeoutMs: 5_000 }).catch(() => null)
+  check('disabling auto-detect keeps the idle load token', afterOff !== null, afterOff?.message ?? 'no idle tick after disable')
+
+  // The glasses log fires every paint. After disable, a fresh Load-a-song hint
+  // must appear; search the buffer for a paint that follows the off action.
+  const entries = await fetchConsoleEntries()
+  const offId = turnedOff?.id ?? -1
+  const restored = entries.find(e => e.id > offId && typeof e.message === 'string' && e.message.includes('[lyricsglow:glasses] hint=Load a song on phone'))
+  check('disabling auto-detect restores Load a song on phone', Boolean(restored), restored?.message ?? 'no restored glasses hint')
+
+  const restoredUi = entries.find(e => e.id > offId && typeof e.message === 'string' && e.message.includes('[lyricsglow:ui]') && e.message.includes('hintText=Search%20or%20load%20a%20song%20first%20to%20start%20playback.') && e.message.includes('auto=0'))
+  check('disabling auto-detect restores the manual phone hint', Boolean(restoredUi), restoredUi?.message ?? 'no restored phone hint')
+}
+
 async function runAutodetect() {
   console.log('Scenario: Spotify auto-detect against mock Spotify + LRCLIB')
   await bootLatch()
@@ -500,6 +540,10 @@ async function runAutodetect() {
 
   const idle = await waitForState(m => m.includes('loaded=0'), { label: 'idle before playback', timeoutMs: 8_000 })
   check('auto-detect stays idle while nothing is playing', idle.message.includes('loaded=0'), idle.message)
+  const idleGlasses = await waitForLog('[lyricsglow:glasses] hint=Play a song on Spotify', { label: 'auto-detect idle glasses hint', timeoutMs: 5_000 }).catch(() => null)
+  check('auto-detect idle glasses ask to play a song on Spotify', idleGlasses !== null, idleGlasses?.message ?? 'no spotify idle glasses hint')
+  const idleUi = await waitForLog('hintText=Play%20a%20song%20on%20Spotify', { label: 'auto-detect idle phone hint', timeoutMs: 5_000 }).catch(() => null)
+  check('auto-detect idle phone hint says lyrics will appear automatically', Boolean(idleUi?.message?.includes('idle=spotify') && idleUi?.message?.includes('connected=1')), idleUi?.message ?? 'no auto-detect idle ui snapshot')
 
   console.log('Track change loads synced lyrics and starts playback')
   await mockControl({ playing: true, artist: 'Fixture', track: 'Synced Song', positionMs: 0 })
@@ -587,6 +631,7 @@ async function main() {
   else if (SCENARIO === 'song-search-timeout') await runSongSearchTimeout()
   else if (SCENARIO === 'spotify-setup') await runSpotifySetup()
   else if (SCENARIO === 'oauth-reload') await runOauthReload()
+  else if (SCENARIO === 'spotify-idle') await runSpotifyIdle()
   else if (SCENARIO === 'autodetect') await runAutodetect()
   else throw new Error(`unknown scenario ${SCENARIO}`)
 

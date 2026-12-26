@@ -15,9 +15,9 @@ npm run dev                   # Vite (port set in vite.config.ts)
 npm run build                 # tsc + vite build → dist/
 npm run pack                  # lint-app-json + evenhub pack → lyrics-glow.ehpk
 npm run deploy                # build + pack
-npm test                      # vitest (109 tests)
+npm test                      # vitest (117 tests)
 npm run sim                   # simulator on :9898 (launched by path; npx evenhub-simulator 404s)
-npm run test:e2e              # mock-backed simulator regression (97 checks)
+npm run test:e2e              # mock-backed simulator regression (109 checks)
 npx evenhub upload lyrics-glow.ehpk -m "<changelog>"   # CLI 0.2.0; one-time `evenhub login` from a real Terminal
 npm run test:backends         # live integration tests against LRCLIB
 npx evenhub qr --url http://<lan-ip>:<port>
@@ -37,7 +37,7 @@ npx evenhub qr --url http://<lan-ip>:<port>
 - **Auto-detect requires Spotify PKCE**. Without a connected Spotify session the checkbox stays off. There is no local Mac bridge in the public build.
 - **No-LRC fallback**: if LRCLIB has no synced version, the glasses show the first six plain (un-synced) lines as a static block. No auto-scroll.
 - **State markers**: `console.log('[lyricsglow:state] ...')` from `src/main.ts paint()` — used by `scripts/regression.mjs` and the shared `countStateLogs()` helper. The marker now carries `hint=load|pause|resume`. Phone empty-state and Spotify setup emit `[lyricsglow:ui]` / `[lyricsglow:ui-action]` / `[lyricsglow:spotify-copy]`.
-- **Empty state**: Play / Restart / Offset stay disabled until lyrics load. The phone hint is `Search or load a song first to start playback.` Glasses idle text is `Load a song on phone`.
+- **Empty state**: Play / Restart / Offset stay disabled until lyrics load. With auto-detect off, the phone hint is `Search or load a song first to start playback.` and glasses idle text is `Load a song on phone`. With auto-detect on and Spotify connected, glasses say `Play a song on Spotify` / `Lyrics will appear automatically` and the phone hint is `Play a song on Spotify — lyrics will appear automatically.`
 - **Glasses hints**: playing `Tap: Pause · Hold: Sync`, paused `Tap: Resume · Hold: Sync`. Karaoke lines word-wrap to the 576×288 panel (padding 6, ~564 px inner width) with no mid-word cutoffs. Header is title-first (`Track — Primary Artist`) on one line.
 - **Network whitelist**: `app.json` allows only `https://lrclib.net`, `https://accounts.spotify.com`, and `https://api.spotify.com`.
 

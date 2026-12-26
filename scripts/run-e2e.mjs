@@ -149,6 +149,12 @@ async function main() {
       spotifyVerifier: 'e2e-verifier',
       oauthCode: 'e2e-oauth-code',
     })],
+    ['spotify-idle', e2eUrl({
+      idleToggle: '1',
+      spotify: `${MOCK_BASE}/v1`,
+      spotifyToken: 'e2e-token',
+      spotifyClientId: 'e2e-client',
+    })],
     ['autodetect', e2eUrl({
       autodetect: '1',
       spotify: `${MOCK_BASE}/v1`,
