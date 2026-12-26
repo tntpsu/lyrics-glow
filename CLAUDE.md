@@ -15,9 +15,9 @@ npm run dev                   # Vite (port set in vite.config.ts)
 npm run build                 # tsc + vite build → dist/
 npm run pack                  # lint-app-json + evenhub pack → lyrics-glow.ehpk
 npm run deploy                # build + pack
-npm test                      # vitest (100 tests)
+npm test                      # vitest (103 tests)
 npm run sim                   # simulator on :9898 (launched by path; npx evenhub-simulator 404s)
-npm run test:e2e              # mock-backed simulator regression (87 checks)
+npm run test:e2e              # mock-backed simulator regression (96 checks)
 npx evenhub upload lyrics-glow.ehpk -m "<changelog>"   # CLI 0.2.0; one-time `evenhub login` from a real Terminal
 npm run test:backends         # live integration tests against LRCLIB
 npx evenhub qr --url http://<lan-ip>:<port>
@@ -47,6 +47,7 @@ npx evenhub qr --url http://<lan-ip>:<port>
 - **Spotify auto-detect polling is 3s** — fast enough to catch track changes without hammering the Web API. Failed LRCLIB lookups retry after 8s, not on every poll.
 - **Concurrent `textContainerUpgrade` crashes the BLE link** — render serialized in `src/even.ts`. Same pattern as Cue / Pulse.
 - **SDK is 0.0.16, pinned exactly; `tests/sdk-floor.test.ts` refuses anything lower.** The contextual menu (`src/menu.ts`) is attached once at page creation in `src/even.ts`; the offset items edit the same `offsetMs` the phone slider does and persist it. The `[lyricsglow:state]` marker carries `offset=` so the simulator run can assert menu actions with no song loaded.
+- **Spotify PKCE reloads the Even Hub WebView in the same session.** `createStartUpPageContainer` then returns non-zero; `connectEvenRuntime` falls back to `rebuildPageContainer` (`Promise<boolean>` on SDK 0.0.16) so native storage and glasses paints survive the OAuth callback.
 
 ## Roadmap (v0.3+)
 

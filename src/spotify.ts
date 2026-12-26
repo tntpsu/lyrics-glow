@@ -12,12 +12,13 @@
 import type { NowPlayingTrack } from './now-playing'
 
 const AUTH_BASE = 'https://accounts.spotify.com/authorize'
-const TOKEN_BASE = 'https://accounts.spotify.com/api/token'
+const DEFAULT_TOKEN_BASE = 'https://accounts.spotify.com/api/token'
 const DEFAULT_API_BASE = 'https://api.spotify.com/v1'
 const SCOPE = 'user-read-currently-playing user-read-playback-state'
 export const SPOTIFY_FETCH_TIMEOUT_MS = 8_000
 
 let apiBase = DEFAULT_API_BASE
+let tokenBase = DEFAULT_TOKEN_BASE
 
 /** Override the Spotify Web API origin. Used by the simulator e2e mock. */
 export function setSpotifyApiBase(url: string): void {
@@ -27,6 +28,16 @@ export function setSpotifyApiBase(url: string): void {
 
 export function getSpotifyApiBase(): string {
   return apiBase
+}
+
+/** Override the Spotify token endpoint. Used by the simulator e2e mock. */
+export function setSpotifyTokenBase(url: string): void {
+  const trimmed = url.trim().replace(/\/$/, '')
+  tokenBase = trimmed || DEFAULT_TOKEN_BASE
+}
+
+export function getSpotifyTokenBase(): string {
+  return tokenBase
 }
 
 async function fetchWithTimeout(
@@ -133,7 +144,7 @@ export async function exchangeCodeForTokens(
     client_id: clientId,
     code_verifier: verifier,
   })
-  const resp = await fetchWithTimeout(TOKEN_BASE, {
+  const resp = await fetchWithTimeout(tokenBase, {
     method: 'POST',
     headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
     body,
@@ -159,7 +170,7 @@ export async function refreshTokens(
     refresh_token: refreshToken,
     client_id: clientId,
   })
-  const resp = await fetchWithTimeout(TOKEN_BASE, {
+  const resp = await fetchWithTimeout(tokenBase, {
     method: 'POST',
     headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
     body,

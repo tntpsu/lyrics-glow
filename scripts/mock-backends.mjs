@@ -267,6 +267,17 @@ const server = createServer(async (req, res) => {
     return
   }
 
+  if (req.method === 'POST' && (url.pathname === '/api/token' || url.pathname === '/api/token/')) {
+    json(res, 200, {
+      access_token: 'e2e-oauth-access',
+      refresh_token: 'e2e-oauth-refresh',
+      expires_in: 3600,
+      token_type: 'Bearer',
+      scope: 'user-read-currently-playing user-read-playback-state',
+    })
+    return
+  }
+
   if (req.method === 'GET' && url.pathname === '/v1/me/player/currently-playing') {
     if (!state.playing && !state.track) {
       empty(res, 204)
