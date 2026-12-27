@@ -19,7 +19,7 @@ The public build is bridge-free. `app.json` whitelists only `https://lrclib.net`
 1. Open Lyrics Glow from the Even Hub launcher on your phone.
 2. Type at least two characters into **Search song** (or press Enter). Matching LRCLIB tracks appear with duration and a Synced / Plain badge; tap one to load it. You can still type **Artist** + **Title** exactly (e.g. `Queen` / `Bohemian Rhapsody`) and hit **Load lyrics**.
 3. Load calls [LRCLIB](https://lrclib.net) — community-maintained, no account needed — and parses the `[mm:ss.xx]`-stamped LRC into a sorted line table. Search loads the lyrics already returned by `/api/search`. Exact lookup uses `/api/get`, and if that misses it falls back to `/api/search` and prefers a synced match. Until a song is loaded, Play / Restart / Offset stay disabled and the phone says **Search or load a song first to start playback.**
-4. Put on the glasses. The idle screen says **Load a song on phone**.
+4. Put on the glasses. The idle screen says **Load a song on phone**. With Spotify auto-detect on, it instead says **Play a song on Spotify** / **Lyrics will appear automatically**.
 5. **Tap** glasses to start playback. The 3-line karaoke window advances against a local clock that's anchored to your tap. While playing the glasses show `Tap: Pause · Hold: Sync`; while paused they show `Tap: Resume · Hold: Sync`.
 6. If lyrics drift (BLE + WebView render adds latency), drag the **Offset** slider in phone settings — negative shows lyrics earlier, positive later. The setting persists.
 7. **Swipe up / down** on the glasses to nudge ±1 line manually if a verse goes out of sync.
@@ -33,7 +33,7 @@ At the end of the track, elapsed time stops at the known duration, or at the las
 
 1. Open **Spotify Client ID setup** on the phone page. Go to [developer.spotify.com/dashboard](https://developer.spotify.com/dashboard), click **Create app**, paste the Redirect URI shown in the app (use **Copy**), select **Web API** if prompted, then copy the Client ID from Settings.
 2. Paste the Client ID, tap **Connect Spotify**, and approve the PKCE sign-in. The setup steps collapse after a Client ID is saved or Spotify is connected.
-3. Tick **Use auto-detect**.
+3. Tick **Use auto-detect**. Until a track is playing, the glasses say **Play a song on Spotify** and the phone says **Play a song on Spotify — lyrics will appear automatically.**
 4. Play a song on any device logged into that Spotify account.
 5. Within 3s the app fetches the matching LRCLIB lyrics (passing album and duration when Spotify reports them), anchors the karaoke clock to the current playback position, and the glasses start scrolling in sync.
 6. Pause Spotify → karaoke pauses. Skip to next track → fresh lyrics auto-load. Drift > 2s → auto re-anchor.

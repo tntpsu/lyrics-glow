@@ -68,9 +68,8 @@ export function setLrclibTimeoutMs(ms: number): void {
   timeoutMs = Number.isFinite(ms) && ms > 0 ? ms : DEFAULT_TIMEOUT_MS
 }
 
-// v0.2.1: fetch-log hook so the phone-side debug panel can show every
-// LRCLIB call's URL, status, latency, and any error. Same pattern as
-// Glance v0.5.1 + Cue v0.3.4. Decoupled — main.ts wires the buffer.
+// Optional fetch-log hook for LRCLIB call URL, status, latency, and error.
+// Decoupled so callers can subscribe without coupling the HTTP client to UI.
 export interface LyricsFetchLog {
   ts: number
   url: string

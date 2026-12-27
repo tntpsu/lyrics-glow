@@ -1,6 +1,10 @@
 import { describe, expect, it } from 'vitest'
 import {
   GLASSES_HINT_IDLE,
+  GLASSES_HINT_IDLE_CONNECT,
+  GLASSES_HINT_IDLE_CONNECT_SUB,
+  GLASSES_HINT_IDLE_SPOTIFY,
+  GLASSES_HINT_IDLE_SPOTIFY_SUB,
   GLASSES_HINT_PAUSED,
   GLASSES_HINT_PLAYING,
   GLASSES_MAX_LINES,
@@ -10,6 +14,8 @@ import {
   glassesControlHint,
   glassesHeaderLine,
   glassesHintToken,
+  glassesIdleLines,
+  glassesIdleMode,
   glassesLineFits,
   glassesLineWidthPx,
   primaryArtistName,
@@ -40,6 +46,21 @@ describe('glassesControlHint', () => {
   it('asks the wearer to load a song when idle', () => {
     expect(glassesControlHint(false, false)).toBe(GLASSES_HINT_IDLE)
     expect(glassesHintToken(false, false)).toBe('load')
+  })
+
+  it('asks the wearer to play Spotify when auto-detect is waiting', () => {
+    expect(glassesIdleMode({ autoDetect: true, spotifyConnected: true })).toBe('spotify')
+    expect(glassesControlHint(false, false, { autoDetect: true, spotifyConnected: true })).toBe(
+      GLASSES_HINT_IDLE_SPOTIFY,
+    )
+    expect(glassesHintToken(false, false)).toBe('load')
+  })
+
+  it('asks the wearer to connect Spotify when auto-detect is on but disconnected', () => {
+    expect(glassesIdleMode({ autoDetect: true, spotifyConnected: false })).toBe('connect')
+    expect(glassesControlHint(false, false, { autoDetect: true, spotifyConnected: false })).toBe(
+      GLASSES_HINT_IDLE_CONNECT,
+    )
   })
 
   it('shows Tap: Pause while playing and Tap: Resume while paused', () => {
@@ -99,18 +120,73 @@ describe('wrapGlassesLines', () => {
 })
 
 describe('renderGlassesText', () => {
+  const idleInput = {
+    song: null,
+    playing: false,
+    trackMs: 0,
+    offsetMs: 0,
+    lineBias: 0,
+    durationMs: null,
+  } as const
+
+  function expectIdleFits(text: string): void {
+    const lines = visualLines(text)
+    expect(lines.length).toBeLessThanOrEqual(GLASSES_MAX_LINES)
+    for (const line of lines) {
+      if (!line) continue
+      expect(glassesLineFits(line) || line === GLASSES_SEPARATOR).toBe(true)
+    }
+  }
+
   it('renders the idle hint with no song loaded', () => {
+    const text = renderGlassesText(idleInput)
+    expect(text).toBe(['Lyrics Glow', '', GLASSES_HINT_IDLE].join('\n'))
+    expectIdleFits(text)
+  })
+
+  it('tells the wearer to play Spotify when auto-detect is on and connected', () => {
     const text = renderGlassesText({
-      song: null,
-      playing: false,
-      trackMs: 0,
-      offsetMs: 0,
-      lineBias: 0,
-      durationMs: null,
+      ...idleInput,
+      autoDetect: true,
+      spotifyConnected: true,
     })
     expect(text).toContain('Lyrics Glow')
-    expect(text).toContain(GLASSES_HINT_IDLE)
-    expect(visualLines(text).length).toBeLessThanOrEqual(GLASSES_MAX_LINES)
+    expect(text).toContain(GLASSES_HINT_IDLE_SPOTIFY)
+    expect(text).toContain(GLASSES_HINT_IDLE_SPOTIFY_SUB)
+    expect(text).not.toContain(GLASSES_HINT_IDLE)
+    expect(glassesIdleLines('spotify').join('\n')).toBe(text)
+    expectIdleFits(text)
+  })
+
+  it('tells the wearer to connect Spotify when auto-detect is on but disconnected', () => {
+    const text = renderGlassesText({
+      ...idleInput,
+      autoDetect: true,
+      spotifyConnected: false,
+    })
+    expect(text).toContain('Lyrics Glow')
+    expect(text).toContain(GLASSES_HINT_IDLE_CONNECT)
+    expect(text).toContain(GLASSES_HINT_IDLE_CONNECT_SUB)
+    expect(text).not.toContain(GLASSES_HINT_IDLE)
+    expect(text).not.toContain(GLASSES_HINT_IDLE_SPOTIFY)
+    expectIdleFits(text)
+  })
+
+  it('keeps karaoke hints after a song loads even if auto-detect is on', () => {
+    const text = renderGlassesText({
+      song: { artist: 'Fixture', track: 'Synced Song', lines: SYNCED, plainLyrics: null },
+      playing: true,
+      trackMs: 2_000,
+      offsetMs: 0,
+      lineBias: 0,
+      durationMs: 8_000,
+      autoDetect: true,
+      spotifyConnected: true,
+    })
+    expect(text).toContain(GLASSES_HINT_PLAYING)
+    expect(text).not.toContain(GLASSES_HINT_IDLE_SPOTIFY)
+    expect(text).not.toContain(GLASSES_HINT_IDLE)
+    expectIdleFits(text)
   })
 
   it('keeps the karaoke window and adds a paused hint', () => {

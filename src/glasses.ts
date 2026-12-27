@@ -28,8 +28,20 @@ export const GLASSES_MAX_LINES = Math.floor(GLASSES_INNER_HEIGHT_PX / GLASSES_LI
 export const GLASSES_LINE_MAX = 58
 
 export const GLASSES_HINT_IDLE = 'Load a song on phone'
+export const GLASSES_HINT_IDLE_SPOTIFY = 'Play a song on Spotify'
+export const GLASSES_HINT_IDLE_SPOTIFY_SUB = 'Lyrics will appear automatically'
+export const GLASSES_HINT_IDLE_CONNECT = 'Connect Spotify on phone'
+export const GLASSES_HINT_IDLE_CONNECT_SUB = 'to auto-load lyrics'
 export const GLASSES_HINT_PLAYING = 'Tap: Pause · Hold: Sync'
 export const GLASSES_HINT_PAUSED = 'Tap: Resume · Hold: Sync'
+
+/** Idle copy depends on whether Spotify auto-detect is waiting for a track. */
+export type GlassesIdleMode = 'load' | 'spotify' | 'connect'
+
+export interface GlassesIdleState {
+  autoDetect?: boolean
+  spotifyConnected?: boolean
+}
 
 export interface GlassesSongView {
   artist: string
@@ -45,6 +57,8 @@ export interface GlassesRenderInput {
   offsetMs: number
   lineBias: number
   durationMs: number | null
+  autoDetect?: boolean
+  spotifyConnected?: boolean
 }
 
 export function glassesLineWidthPx(text: string): number {
@@ -155,8 +169,39 @@ export function wrapGlassesLines(
   })
 }
 
-export function glassesControlHint(loaded: boolean, playing: boolean): string {
-  if (!loaded) return GLASSES_HINT_IDLE
+export function glassesIdleMode(state: GlassesIdleState = {}): GlassesIdleMode {
+  if (!state.autoDetect) return 'load'
+  return state.spotifyConnected ? 'spotify' : 'connect'
+}
+
+export function glassesIdleHint(mode: GlassesIdleMode = 'load'): string {
+  if (mode === 'spotify') return GLASSES_HINT_IDLE_SPOTIFY
+  if (mode === 'connect') return GLASSES_HINT_IDLE_CONNECT
+  return GLASSES_HINT_IDLE
+}
+
+export function glassesIdleLines(mode: GlassesIdleMode = 'load'): string[] {
+  const lines = ['Lyrics Glow', '']
+  if (mode === 'spotify') {
+    lines.push(...wrapGlassesLines(GLASSES_HINT_IDLE_SPOTIFY))
+    lines.push(...wrapGlassesLines(GLASSES_HINT_IDLE_SPOTIFY_SUB))
+    return lines
+  }
+  if (mode === 'connect') {
+    lines.push(...wrapGlassesLines(GLASSES_HINT_IDLE_CONNECT))
+    lines.push(...wrapGlassesLines(GLASSES_HINT_IDLE_CONNECT_SUB))
+    return lines
+  }
+  lines.push(...wrapGlassesLines(GLASSES_HINT_IDLE))
+  return lines
+}
+
+export function glassesControlHint(
+  loaded: boolean,
+  playing: boolean,
+  idle: GlassesIdleState = {},
+): string {
+  if (!loaded) return glassesIdleHint(glassesIdleMode(idle))
   return playing ? GLASSES_HINT_PLAYING : GLASSES_HINT_PAUSED
 }
 
@@ -282,7 +327,7 @@ function plainLines(song: GlassesSongView, playing: boolean): string[] {
 
 export function renderGlassesText(input: GlassesRenderInput): string {
   if (!input.song) {
-    return ['Lyrics Glow', '', GLASSES_HINT_IDLE].join('\n')
+    return glassesIdleLines(glassesIdleMode(input)).slice(0, GLASSES_MAX_LINES).join('\n')
   }
   const lines = input.song.lines.length === 0
     ? plainLines(input.song, input.playing)

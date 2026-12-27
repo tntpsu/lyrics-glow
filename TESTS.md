@@ -1,6 +1,6 @@
-# TESTS — coverage matrix (lyrics-glow v0.4.4)
+# TESTS — coverage matrix (lyrics-glow v0.4.5)
 
-Last updated: 2026-12-26 (glasses word-wrap, title-first header, and Spotify auto-detect empty-state hint).
+Last updated: 2026-12-26 (Spotify auto-detect idle copy on glasses and phone).
 
 Full taxonomy + discipline: `~/.claude/skills/coverage-matrix/SKILL.md`. Empty cells block the next ship. `/ship-app` blocks if this file has unfilled cells.
 
@@ -17,6 +17,7 @@ Full taxonomy + discipline: `~/.claude/skills/coverage-matrix/SKILL.md`. Empty c
 | End-of-song elapsed clamp | e2e + unit:lrc | n/a | n/a | n/a | n/a | n/a |
 | Tap-pause-resume | e2e | n/a | n/a | n/a | n/a | n/a |
 | Nothing-loaded phone controls (Play / Restart / Offset disabled + “Search or load a song first…”) | e2e + unit:phone-ui | e2e | n/a | n/a | n/a | n/a |
+| Spotify auto-detect idle copy: glasses `Play a song on Spotify`, phone `Play a song on Spotify — lyrics will appear automatically.`; toggling auto-detect off restores the manual idle hint | e2e + unit:glasses + unit:phone-ui | e2e | n/a | n/a | n/a | n/a |
 | Loaded phone empty-state hint hides after search, manual load, or Spotify auto-detect | e2e + unit:phone-ui | n/a | n/a | n/a | n/a | e2e |
 | On-glasses hints: idle `Load a song on phone`, playing `Tap: Pause`, paused `Tap: Resume` | e2e + unit:glasses | e2e | n/a | n/a | n/a | n/a |
 | Spotify Client ID setup steps + Redirect URI Copy | e2e + unit:phone-ui + unit:spotify-setup | n/a | n/a | n/a | n/a | n/a |
@@ -36,8 +37,8 @@ Full taxonomy + discipline: `~/.claude/skills/coverage-matrix/SKILL.md`. Empty c
 ## By dimension (status)
 
 - **Static:** lint+tsc ✓, app-json validation ✓ (public HTTPS origins only; zero stale-IP warnings)
-- **Unit:** 109/109 tests passing (LRC parser + binary-search line picker + offset clock + end-of-song clamp + auto-detect helpers + LRCLIB search/429/timeout + song-search query/filter/stale-request/direct-load + Spotify timeout + menu + SDK floor + legacy storage cleanup + glasses hints/word-wrap/title-first header + empty-state phone copy + Redirect URI clipboard helper + Even runtime first-launch / OAuth-reload rebuild / dual-failure)
-- **E2E:** `npm run test:e2e` boots a local mock LRCLIB/Spotify server, Vite, and the simulator, then runs smoke + karaoke + plain + not-found + HTTP error + search fallback + 429 + timeout + one-tap song search + empty/429/timeout search + Spotify setup guide + Spotify OAuth reload + Spotify auto-detect (97/97). The double-tap exit runs last in the smoke scenario: simulator 0.9.5 honours `shutDownPageContainer`, so every input after it is dropped.
+- **Unit:** 117/117 tests passing (LRC parser + binary-search line picker + offset clock + end-of-song clamp + auto-detect helpers + LRCLIB search/429/timeout + song-search query/filter/stale-request/direct-load + Spotify timeout + menu + SDK floor + legacy storage cleanup + glasses hints/word-wrap/title-first header + Spotify idle copy + empty-state phone copy + Redirect URI clipboard helper + Even runtime first-launch / OAuth-reload rebuild / dual-failure)
+- **E2E:** `npm run test:e2e` boots a local mock LRCLIB/Spotify server, Vite, and the simulator, then runs smoke + karaoke + plain + not-found + HTTP error + search fallback + 429 + timeout + one-tap song search + empty/429/timeout search + Spotify setup guide + Spotify OAuth reload + Spotify idle toggle + Spotify auto-detect (109/109). The double-tap exit runs last in the smoke scenario: simulator 0.9.5 honours `shutDownPageContainer`, so every input after it is dropped.
 - **Backend integration:** `scripts/test-backends.mjs` — LRCLIB live fetch
 - **Performance:** 250ms re-render cadence (faster than dashboard's 10s heartbeat) — verified by hand
 - **Security:** Spotify PKCE tokens in Even Hub storage; no secrets in source ✓

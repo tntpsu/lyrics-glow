@@ -2,6 +2,8 @@
 // can pin the empty-state messages and which controls stay usable.
 
 export const EMPTY_PLAYBACK_HINT = 'Search or load a song first to start playback.'
+export const EMPTY_PLAYBACK_HINT_SPOTIFY = 'Play a song on Spotify — lyrics will appear automatically.'
+export const EMPTY_PLAYBACK_HINT_CONNECT = 'Connect Spotify above to auto-load lyrics, or search for a song.'
 export const EMPTY_LOAD_HINT = 'Enter artist and title, or tap a search result, then Load lyrics.'
 export const EMPTY_SEARCH_HINT = 'Type at least 2 characters to search.'
 export const EMPTY_SPOTIFY_CONNECT_HINT = 'Paste a Client ID first. Open the setup steps above if you still need one.'
@@ -15,7 +17,26 @@ export interface PlaybackControlState {
   hint: string
 }
 
-export function playbackControlState(songLoaded: boolean): PlaybackControlState {
+export interface IdlePlaybackContext {
+  autoDetect?: boolean
+  spotifyConnected?: boolean
+}
+
+export function emptyPlaybackHint(ctx: IdlePlaybackContext = {}): string {
+  if (!ctx.autoDetect) return EMPTY_PLAYBACK_HINT
+  return ctx.spotifyConnected ? EMPTY_PLAYBACK_HINT_SPOTIFY : EMPTY_PLAYBACK_HINT_CONNECT
+}
+
+export function isEmptyPlaybackHint(text: string | null | undefined): boolean {
+  return text === EMPTY_PLAYBACK_HINT
+    || text === EMPTY_PLAYBACK_HINT_SPOTIFY
+    || text === EMPTY_PLAYBACK_HINT_CONNECT
+}
+
+export function playbackControlState(
+  songLoaded: boolean,
+  ctx: IdlePlaybackContext = {},
+): PlaybackControlState {
   if (songLoaded) {
     return {
       playDisabled: false,
@@ -28,13 +49,17 @@ export function playbackControlState(songLoaded: boolean): PlaybackControlState 
     playDisabled: true,
     restartDisabled: true,
     offsetDisabled: true,
-    hint: EMPTY_PLAYBACK_HINT,
+    hint: emptyPlaybackHint(ctx),
   }
 }
 
 /** Phone status line: empty-state copy until any load path (search, manual, Spotify) succeeds. */
-export function playbackStatusHint(songLoaded: boolean, loadedStatus: string): string {
-  return songLoaded ? loadedStatus : EMPTY_PLAYBACK_HINT
+export function playbackStatusHint(
+  songLoaded: boolean,
+  loadedStatus: string,
+  ctx: IdlePlaybackContext = {},
+): string {
+  return songLoaded ? loadedStatus : emptyPlaybackHint(ctx)
 }
 
 export function loadLyricsHint(artist: string, track: string): string | null {
